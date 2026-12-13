@@ -169,6 +169,13 @@
       "when": 1797181200000,
       "tag": "0023_snips_torabika_product_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797184800000,
+      "tag": "0024_roma_waffello_danisa_astor_kopiko_kis_prices",
+      "breakpoints": true
     }
   ]
 }
