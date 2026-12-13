@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { canStartOrder, filterOrders, orderDay } from "@/lib/order-workflow";
+
+describe("Order workflow", () => {
+  it("requires an active company before starting an order", () => {
+    const companies = [{ id: "a", active: true }, { id: "b", active: false }];
+    expect(canStartOrder("", companies)).toBe(false);
+    expect(canStartOrder("b", companies)).toBe(false);
+    expect(canStartOrder("a", companies)).toBe(true);
+  });
+  const orders = [
+    { company_id: "a", created_at: "2026-12-13T08:00:00Z", status: "submitted" },
+    { company_id: "a", created_at: "2026-12-12T08:00:00Z", status: "completed" },
+    { company_id: "b", created_at: "2026-12-13T09:00:00Z", status: "completed" },
+  ];
+  it("hides previous orders when focused on today's date", () => {
+    expect(filterOrders(orders, { date: "2026-12-13" })).toEqual([orders[0], orders[2]]);
+  });
+  it("allows explicitly selecting an earlier date", () => {
+    expect(filterOrders(orders, { date: "2026-12-12" })).toEqual([orders[1]]);
+  });
+  it("filters completed orders and company together", () => {
+    expect(filterOrders(orders, { status: "completed", company: "b" })).toEqual([orders[2]]);
+  });
+  it("uses the business day in Mozambique across midnight", () => {
+    expect(orderDay("2026-12-12T22:30:00Z")).toBe("2026-12-13");
+  });
+});

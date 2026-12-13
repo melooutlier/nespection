@@ -19,3 +19,9 @@
 - [x] Implementar Canvas e painel com comparação e progresso.
 - [x] Testar 10 produtos reais, retoma após recarregar, erros e restauração.
 - [ ] Liberar catálogo completo após teste de 10 imagens bem-sucedido e aprovação: aguardando fotografias com fundo uniforme para 1909003 e 115669.
+
+## Order workflow and zone coverage
+- [ ] Require company selection before adding products.
+- [ ] Focus order reports and recent orders on today, with date and status filters and completion action.
+- [ ] Clarify and implement zone coverage (waiting for the location choice).
+- [ ] Verify order workflow in tests and the running app.

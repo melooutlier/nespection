@@ -33,6 +33,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import { canStartOrder, filterOrders, orderDay } from "@/lib/order-workflow";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -66,6 +67,13 @@ type Page =
   | "history";
 
 export const Route = createFileRoute("/_authenticated/")({
+  validateSearch: (search: Record<string, unknown>): {
+    orderDate?: string; orderStatus?: string; orderCompany?: string;
+  } => ({
+    ...(typeof search["orderDate"] === "string" ? { orderDate: search["orderDate"] } : {}),
+    ...(typeof search["orderStatus"] === "string" ? { orderStatus: search["orderStatus"] } : {}),
+    ...(typeof search["orderCompany"] === "string" ? { orderCompany: search["orderCompany"] } : {}),
+  }),
   head: () => ({
     meta: [
       { title: "NESPECTION | Gestão de operações" },
@@ -86,6 +94,11 @@ export const Route = createFileRoute("/_authenticated/")({
 });
 
 function Workspace() {
+  const orderSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const historyFilter = orderSearch.orderCompany ?? "all";
+  const historyDate = orderSearch.orderDate ?? orderDay();
+  const historyStatus = orderSearch.orderStatus ?? "all";
   const [userId, setUserId] = useState("");
   const [username, setUsername] = useState("Utilizador");
   const [isAdmin, setIsAdmin] = useState(false);
@@ -108,6 +121,20 @@ function Workspace() {
       : "pt",
   );
   const translations: Record<string, string> = {
+    "Cliente da encomenda": "Order company",
+    "Seleccione o cliente antes de escolher produtos.": "Choose the company before selecting products.",
+    "Esvazie o carrinho para mudar de cliente.": "Empty the cart to change the company.",
+    "Filtrar por cliente": "Filter by company",
+    "Data das encomendas": "Order date",
+    "Estado das encomendas": "Order status",
+    "Todos os estados": "All statuses",
+    "Concluídas": "Completed",
+    "Canceladas": "Cancelled",
+    "Hoje": "Today",
+    "Mostrar encomendas anteriores": "Show previous orders",
+    "Encomendas do dia. As anteriores estão ocultas.": "Today's orders. Previous orders are hidden.",
+    "Consulte as encomendas do período seleccionado.": "View orders for the selected period.",
+    "Marcar como concluída": "Mark as completed",
     "Painel de controlo": "Dashboard",
     Clientes: "Clients",
     "Relatórios de Encomendas": "Order reports",
@@ -353,7 +380,6 @@ function Workspace() {
   const [newUserAdmin, setNewUserAdmin] = useState(false);
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
   const [showUserForm, setShowUserForm] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState("all");
   const [confirmation, setConfirmation] = useState<{
     message: string;
     action: () => Promise<void> | void;
@@ -461,6 +487,10 @@ function Workspace() {
   );
 
   function addToCart(product: Product) {
+    if (!canStartOrder(companyId, companies)) {
+      toast.error(t("Seleccione o cliente antes de escolher produtos."));
+      return;
+    }
     setCart((current) => {
       const existing = current.find((item) => item.product.id === product.id);
       return existing
@@ -473,7 +503,7 @@ function Workspace() {
   }
 
   async function finalizeOrder() {
-    if (!companyId) {
+    if (!canStartOrder(companyId, companies)) {
       toast.error(t("Seleccione o cliente da encomenda."));
       return;
     }
@@ -517,6 +547,7 @@ function Workspace() {
       setActiveVisitId(null);
       setCartOpen(false);
       setPage("history");
+      void navigate({ search: (previous) => ({ ...previous, orderDate: orderDay(), orderStatus: "all", orderCompany: "all" }) });
       toast.success(t("Encomenda guardada com sucesso."));
       await loadData();
     } catch (error) {
@@ -1068,9 +1099,9 @@ function Workspace() {
   }
 
   const visibleOrders = orders.filter((order) => isAdmin || order.created_by === userId);
-  const reportOrders = visibleOrders.filter(
-    (order) => historyFilter === "all" || order.company_id === historyFilter,
-  );
+  const reportOrders = filterOrders(visibleOrders, {
+    company: historyFilter, date: historyDate, status: historyStatus,
+  });
   const nav: { id: Page; label: string; icon: typeof Package }[] = isAdmin
     ? [
         { id: "dashboard", label: "Dashboard", icon: Home },
@@ -1339,7 +1370,7 @@ function Workspace() {
                     const visitPercent = routeVisits.length
                       ? Math.round((completedVisits / routeVisits.length) * 100)
                       : 0;
-                    const recentOrders = [...orders]
+                    const recentOrders = filterOrders(visibleOrders, { date: orderDay() })
                       .sort(
                         (a, b) =>
                           new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
@@ -1446,7 +1477,7 @@ function Workspace() {
                           <section className="overflow-hidden rounded-xl border border-app-border bg-card shadow-sm">
                             <div className="flex items-center justify-between border-b border-app-border px-4 py-3">
                               <h3 className="text-sm font-extrabold text-app-text">
-                                Últimas Encomendas
+                                {t("Encomendas do dia")}
                               </h3>
                               <button
                                 onClick={() => setPage("history")}
@@ -1545,6 +1576,25 @@ function Workspace() {
                         </span>
                       </button>
                     </div>
+                    <section className="app-card p-4">
+                      <label htmlFor="order-company" className="block text-sm font-semibold">
+                        {t("Cliente da encomenda")}
+                      </label>
+                      <select id="order-company" className="app-input mt-2 w-full"
+                        value={companyId} disabled={cart.length > 0}
+                        onChange={(event) => {
+                          setCompanyId(event.target.value);
+                          setActiveVisitId(null);
+                        }}>
+                        <option value="">{t("Seleccionar cliente")}</option>
+                        {activeCompanies.map((company) => (
+                          <option key={company.id} value={company.id}>{company.name}</option>
+                        ))}
+                      </select>
+                      <p className="mt-2 text-sm text-app-muted">
+                        {t(cart.length ? "Esvazie o carrinho para mudar de cliente." : "Seleccione o cliente antes de escolher produtos.")}
+                      </p>
+                    </section>
                     <div className="space-y-3">
                       <div className="relative">
                         <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-app-muted">
@@ -1726,6 +1776,7 @@ function Workspace() {
                                     size="icon"
                                     title={`Adicionar ${product.name}`}
                                     aria-label={`Adicionar ${product.name}`}
+                                    disabled={!canStartOrder(companyId, companies)}
                                     onClick={() => addToCart(product)}
                                     className="size-6 shrink-0 rounded-sm p-0 text-base"
                                   >
@@ -1872,7 +1923,8 @@ function Workspace() {
                             <select
                               className="mt-2 w-full rounded-xl border bg-card px-3 py-3 font-normal"
                               value={companyId}
-                              onChange={(e) => setCompanyId(e.target.value)}
+                              disabled={cart.length > 0}
+                              onChange={(e) => { setCompanyId(e.target.value); setActiveVisitId(null); }}
                             >
                               <option value="">{t("Seleccionar cliente")}</option>
                               {activeCompanies.map((c) => (
@@ -1890,7 +1942,7 @@ function Workspace() {
                               {t("Continuar a escolher produtos")}
                             </button>
                             <button
-                              disabled={busy || !cart.length}
+                              disabled={busy || !cart.length || !canStartOrder(companyId, companies)}
                               onClick={() => void finalizeOrder()}
                               className="rounded-xl bg-app-accent px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
                             >
@@ -3487,7 +3539,8 @@ function Workspace() {
                       <select
                         className="rounded-xl border bg-card px-3 py-2"
                         value={historyFilter}
-                        onChange={(e) => setHistoryFilter(e.target.value)}
+                        aria-label={t("Filtrar por cliente")}
+                        onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderCompany: e.target.value }) })}
                       >
                         <option value="all">{t("Todos os clientes")}</option>
                         {companies.map((company) => (
@@ -3497,9 +3550,27 @@ function Workspace() {
                         ))}
                       </select>
                     </div>
+                    <div className="app-card flex flex-wrap items-end gap-3 p-4">
+                      <label className="text-sm font-semibold">{t("Data das encomendas")}
+                        <input type="date" className="app-input mt-1 block" value={historyDate}
+                          onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderDate: e.target.value }) })} />
+                      </label>
+                      <label className="text-sm font-semibold">{t("Estado das encomendas")}
+                        <select aria-label={t("Estado das encomendas")} className="app-input mt-1 block" value={historyStatus}
+                          onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderStatus: e.target.value }) })}>
+                          <option value="all">{t("Todos os estados")}</option>
+                          <option value="submitted">{t("Em andamento")}</option>
+                          <option value="completed">{t("Concluídas")}</option>
+                          <option value="cancelled">{t("Canceladas")}</option>
+                        </select>
+                      </label>
+                      <button className="app-button" onClick={() => void navigate({ search: (previous) => ({ ...previous, orderDate: orderDay() }) })}>{t("Hoje")}</button>
+                      <button className="app-secondary-button" onClick={() => void navigate({ search: (previous) => ({ ...previous, orderDate: "" }) })}>{t("Mostrar encomendas anteriores")}</button>
+                      <p className="w-full text-sm text-app-muted">{t(historyDate === orderDay() ? "Encomendas do dia. As anteriores estão ocultas." : "Consulte as encomendas do período seleccionado.")}</p>
+                    </div>
                     <div className="space-y-3">
                       {reportOrders.map((order) => (
-                        <article key={order.id} className="rounded-2xl border bg-card p-5">
+                        <article key={order.id} data-testid={`order-${order.id}`} className="rounded-2xl border bg-card p-5">
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <p className="font-bold">
@@ -3512,10 +3583,14 @@ function Workspace() {
                               </p>
                             </div>
                             <div className="flex items-center gap-2">
-                              {order.status !== "submitted" && (
-                                <span className="rounded-full bg-muted px-3 py-1 text-xs">
-                                  {order.status}
-                                </span>
+                              <span className="rounded-full bg-muted px-3 py-1 text-xs">
+                                {t(order.status === "completed" ? "Concluída" : order.status === "submitted" ? "Em andamento" : order.status === "cancelled" ? "Cancelada" : order.status)}
+                              </span>
+                              {isAdmin && order.status === "submitted" && (
+                                <button className="app-button" disabled={busy}
+                                  onClick={() => void updateOrderStatus(order, "completed")}>
+                                  {t("Marcar como concluída")}
+                                </button>
                               )}
                               <button
                                 onClick={() => void exportOrder(order)}
