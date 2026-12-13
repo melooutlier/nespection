@@ -686,7 +686,7 @@ function Workspace() {
       setNewZoneName("");
       setEditingZone(null);
       await loadData();
-      toast.success(editingZone ? "Zona actualizada." : "Zona criada.");
+      toast.success(editingZone ? "Subzona actualizada." : "Subzona criada.");
     }
   }
 
@@ -3093,7 +3093,7 @@ function Workspace() {
                         >
                           <div className="flex items-center justify-between">
                             <h3 className="text-lg font-bold">
-                              {editingZone ? "Editar zona" : "Criar zona"}
+                              {editingZone ? "Editar subzona" : "Criar subzona"}
                             </h3>
                             <button
                               type="button"
@@ -3145,7 +3145,7 @@ function Workspace() {
                               Cancelar
                             </button>
                             <button className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground">
-                              {editingZone ? "Guardar alterações" : "Criar zona"}
+                              {editingZone ? "Guardar alterações" : "Criar subzona"}
                             </button>
                           </div>
                         </form>
