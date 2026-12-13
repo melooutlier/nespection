@@ -121,8 +121,11 @@ function Workspace() {
       : "pt",
   );
   const translations: Record<string, string> = {
-    "Cliente da encomenda": "Order company",
-    "Seleccione o cliente antes de escolher produtos.": "Choose the company before selecting products.",
+    "Cliente da encomenda": "Order client",
+    "Seleccione o cliente antes de escolher produtos.": "Choose the client before selecting products.",
+    "Novo cliente": "New client",
+    "Criar cliente e continuar": "Create client and continue",
+    "Primeiro, seleccione o cliente onde será realizada a vistoria.": "First, select the client where the inspection will take place.",
     "Esvazie o carrinho para mudar de cliente.": "Empty the cart to change the company.",
     "Filtrar por cliente": "Filter by company",
     "Data das encomendas": "Order date",
@@ -324,6 +327,7 @@ function Workspace() {
   const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
   const [productSort, setProductSort] = useState("name");
   const [companyId, setCompanyId] = useState("");
+  const [showOrderClientForm, setShowOrderClientForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [routeDate, setRouteDate] = useState(new Date().toISOString().slice(0, 10));
   const [assignedUser, setAssignedUser] = useState("");
@@ -716,6 +720,42 @@ function Workspace() {
       setNewCompanyZone("");
       await loadData();
       toast.success("Cliente criado.");
+    }
+  }
+
+  async function createOrderClient() {
+    if (!newCompany.trim()) {
+      toast.error("Indique o nome completo do cliente.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data, error } = await supabase
+        .from("companies")
+        .insert({
+          name: newCompany.trim(),
+          short_name: newCompanyShortName.trim() || null,
+          address: newCompanyAddress.trim() || null,
+          reference: newCompanyReference.trim() || null,
+          zone_id: newCompanyZone || null,
+        })
+        .select("*")
+        .single();
+      if (error) throw error;
+      setCompanies((current) => [...current, data].sort((a, b) => a.name.localeCompare(b.name, "pt")));
+      setCompanyId(data.id);
+      setActiveVisitId(null);
+      setNewCompany("");
+      setNewCompanyShortName("");
+      setNewCompanyAddress("");
+      setNewCompanyReference("");
+      setNewCompanyZone("");
+      setShowOrderClientForm(false);
+      toast.success("Cliente criado e seleccionado para a vistoria.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível criar o cliente.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1592,9 +1632,53 @@ function Workspace() {
                         ))}
                       </select>
                       <p className="mt-2 text-sm text-app-muted">
-                        {t(cart.length ? "Esvazie o carrinho para mudar de cliente." : "Seleccione o cliente antes de escolher produtos.")}
+                        {t(cart.length ? "Esvazie o carrinho para mudar de cliente." : "Primeiro, seleccione o cliente onde será realizada a vistoria.")}
                       </p>
+                      {!cart.length && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewCompany("");
+                            setNewCompanyShortName("");
+                            setNewCompanyAddress("");
+                            setNewCompanyReference("");
+                            setNewCompanyZone("");
+                            setShowOrderClientForm(true);
+                          }}
+                          className="mt-3 inline-flex items-center gap-2 rounded-lg border border-app-accent px-3 py-2 text-sm font-semibold text-app-accent hover:bg-app-accent/10"
+                        >
+                          <Plus className="size-4" /> {t("Novo cliente")}
+                        </button>
+                      )}
                     </section>
+                    {showOrderClientForm && (
+                      <div className="fixed inset-0 z-[95] grid place-items-center overflow-y-auto bg-foreground/50 p-4">
+                        <form
+                          onSubmit={(event) => { event.preventDefault(); void createOrderClient(); }}
+                          className="w-full max-w-xl space-y-3 rounded-2xl bg-card p-5 shadow-2xl"
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <h3 className="text-lg font-bold">{t("Novo cliente")}</h3>
+                            <button type="button" onClick={() => setShowOrderClientForm(false)} className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted">✕</button>
+                          </div>
+                          <input required className="app-input w-full" placeholder={t("Nome completo")} value={newCompany} onChange={(event) => setNewCompany(event.target.value)} />
+                          <input className="app-input w-full" placeholder={t("Nome curto")} value={newCompanyShortName} onChange={(event) => setNewCompanyShortName(event.target.value)} />
+                          <input className="app-input w-full" placeholder={t("Endereço")} value={newCompanyAddress} onChange={(event) => setNewCompanyAddress(event.target.value)} />
+                          <input className="app-input w-full" placeholder={t("Referência")} value={newCompanyReference} onChange={(event) => setNewCompanyReference(event.target.value)} />
+                          <select className="app-input w-full" value={newCompanyZone} onChange={(event) => setNewCompanyZone(event.target.value)}>
+                            <option value="">Sem zona atribuída</option>
+                            {zones.filter((zone) => zone.active).map((zone) => (
+                              <option key={zone.id} value={zone.id}>{zone.area} · {zone.name}</option>
+                            ))}
+                          </select>
+                          <div className="flex justify-end gap-2 pt-2">
+                            <button type="button" onClick={() => setShowOrderClientForm(false)} className="rounded-lg border px-4 py-2 text-sm">Cancelar</button>
+                            <button type="submit" disabled={busy || !newCompany.trim()} className="rounded-lg bg-app-accent px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{busy ? "A guardar…" : t("Criar cliente e continuar")}</button>
+                          </div>
+                        </form>
+                      </div>
+                    )}
+                    {companyId ? (
                     <div className="space-y-3">
                       <div className="relative">
                         <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-app-muted">
@@ -1792,6 +1876,10 @@ function Workspace() {
                       <Empty
                         text={t("Não existem produtos activos para esta pesquisa ou categoria.")}
                       />
+                    )}
+                    </div>
+                    ) : (
+                      <Empty text={t("Seleccione o cliente antes de escolher produtos.")} />
                     )}
                     {cartOpen && (
                       <div
@@ -2927,7 +3015,7 @@ function Workspace() {
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
                       >
-                        + Criar zona
+                        + Criar subzona
                       </button>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -3024,10 +3112,15 @@ function Workspace() {
                               <input
                                 required
                                 className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
-                                placeholder="Ex.: Zimpeto"
+                                placeholder="Seleccione ou escreva a zona principal"
+                                list="existing-zone-areas"
                                 value={newZoneArea}
                                 onChange={(e) => setNewZoneArea(e.target.value)}
                               />
+                              <datalist id="existing-zone-areas">
+                                {[...new Set(zones.map((zone) => zone.area))].map((area) => <option key={area} value={area} />)}
+                              </datalist>
+                              <p className="mt-1 text-xs text-app-muted">Pode repetir a mesma zona principal para adicionar várias subzonas.</p>
                             </label>
                             <label className="text-sm font-medium">
                               Subzona
