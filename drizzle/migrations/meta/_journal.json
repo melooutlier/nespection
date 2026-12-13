@@ -176,6 +176,13 @@
       "when": 1797184800000,
       "tag": "0024_roma_waffello_danisa_astor_kopiko_kis_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797188400000,
+      "tag": "0025_kleaner_darina_product_prices",
+      "breakpoints": true
     }
   ]
 }
