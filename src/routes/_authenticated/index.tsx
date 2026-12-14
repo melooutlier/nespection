@@ -1686,7 +1686,7 @@ function Workspace() {
                           onChange={(e) => setSearch(e.target.value)}
                         />
                       </div>
-                      <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+                      <div className="mt-3 flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
                         <button
                           onClick={() => setBrandFilter("all")}
                           className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold ${brandFilter === "all" ? "bg-app-accent text-primary-foreground" : "bg-muted text-app-text hover:bg-muted"}`}
