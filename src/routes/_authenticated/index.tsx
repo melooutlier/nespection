@@ -567,7 +567,15 @@ function Workspace() {
       toast.success(t("Encomenda guardada com sucesso."));
       await loadData();
     } catch (error) {
-      if (draftOrderId) await supabase.from("orders").delete().eq("id", draftOrderId);
+      if (draftOrderId) {
+        await supabase.from("orders").delete().eq("id", draftOrderId);
+        if (activeVisitId) {
+          await supabase
+            .from("route_visits")
+            .update({ status: "in_progress", completed_at: null, updated_at: new Date().toISOString() })
+            .eq("id", activeVisitId);
+        }
+      }
       toast.error(
         error instanceof Error ? error.message : "Não foi possível finalizar a encomenda.",
       );
