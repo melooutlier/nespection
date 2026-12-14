@@ -349,3 +349,11 @@ iframe[title*="Lovable"] {
   width: 0 !important;
   height: 0 !important;
 }
+/* Esconde apenas a barra visual de scroll dos filtros horizontais, mantendo o gesto e a rolagem. */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
