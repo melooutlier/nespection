@@ -2508,7 +2508,7 @@ function Workspace() {
                         <Search className="pointer-events-none absolute left-3 top-3 size-4 text-app-muted" />
                         <input
                           aria-label="Pesquisar produtos"
-                          placeholder="Pesquisar produtos..."
+                          placeholder="Pesquisar por nome, código ou marca..."
                           value={catalogNameFilter}
                           onChange={(e) => setCatalogNameFilter(e.target.value)}
                           className="app-input pl-10"
