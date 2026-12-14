@@ -183,6 +183,13 @@
       "when": 1797188400000,
       "tag": "0025_kleaner_darina_product_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797270000000,
+      "tag": "0026_finalize_route_orders",
+      "breakpoints": true
     }
   ]
 }
