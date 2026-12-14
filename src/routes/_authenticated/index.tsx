@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { canStartOrder, filterOrders, orderDay } from "@/lib/order-workflow";
+import { RestoreProductImagesButton } from "@/components/restore-product-images-button";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -2305,7 +2306,9 @@ function Workspace() {
                         <h2 className="text-2xl font-bold">Catálogo</h2>
                         <p className="text-sm text-app-muted">Explore nosso catálogo de produtos</p>
                       </div>
-                      <button
+                      <div className="flex flex-wrap items-center gap-2">
+                        <RestoreProductImagesButton />
+                        <button
                         onClick={() => {
                           if (editingProduct) {
                             cancelProductEdit();
@@ -2316,7 +2319,8 @@ function Workspace() {
                         className="rounded-xl bg-app-accent px-4 py-2.5 text-sm font-semibold text-primary-foreground"
                       >
                         + Criar Produto
-                      </button>
+                        </button>
+                      </div>
                     </div>
                     {showProductForm && (
                       <div
