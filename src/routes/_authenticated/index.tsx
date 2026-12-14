@@ -10,7 +10,6 @@ import {
   LogOut,
   MapPin,
   Menu,
-  MoreHorizontal,
   Plus,
   Search,
   Store,
@@ -111,7 +110,6 @@ function Workspace() {
   const [showRouteForm, setShowRouteForm] = useState(false);
   const [brandMenu, setBrandMenu] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
-  const [showProductManagement, setShowProductManagement] = useState(false);
   const [showProductForm, setShowProductForm] = useState(false);
   const [showBrandForm, setShowBrandForm] = useState(false);
   const [showCategoryForm, setShowCategoryForm] = useState(false);
@@ -339,6 +337,7 @@ function Workspace() {
   const [newCompanyZone, setNewCompanyZone] = useState("");
   const [newZoneArea, setNewZoneArea] = useState("");
   const [newZoneName, setNewZoneName] = useState("");
+  const [creatingMainZone, setCreatingMainZone] = useState(false);
   const [showZoneForm, setShowZoneForm] = useState(false);
   const [editingZone, setEditingZone] = useState<Zone | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -377,8 +376,6 @@ function Workspace() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const productFormRef = useRef<HTMLFormElement | null>(null);
   const [catalogNameFilter, setCatalogNameFilter] = useState("");
-  const [catalogCodeFilter, setCatalogCodeFilter] = useState("");
-  const [catalogBrandFilter, setCatalogBrandFilter] = useState("all");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newUserAdmin, setNewUserAdmin] = useState(false);
@@ -1023,9 +1020,6 @@ function Workspace() {
       price: String(product.price ?? 0),
       image_url: product.image_url ?? "",
     });
-    window.requestAnimationFrame(() =>
-      productFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
-    );
   }
 
   async function removeProductImage() {
@@ -2520,79 +2514,32 @@ function Workspace() {
                           className="app-input pl-10"
                         />
                       </div>
-                      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                        <button
-                          onClick={() => setCatalogBrandFilter("all")}
-                          className={`shrink-0 rounded-md border px-3 py-2 text-xs font-medium ${catalogBrandFilter === "all" ? "border-app-accent bg-app-accent text-app-active-foreground" : "border-app-border bg-card"}`}
-                        >
-                          Todos
-                        </button>
-                        {brands.map((brand) => (
-                          <button
-                            key={brand.id}
-                            onClick={() => setCatalogBrandFilter(brand.id)}
-                            className={`shrink-0 rounded-md border px-3 py-2 text-xs font-medium ${catalogBrandFilter === brand.id ? "border-app-accent bg-app-accent text-app-active-foreground" : "border-app-border bg-card"}`}
-                          >
-                            {brand.name}
-                          </button>
-                        ))}
-                      </div>
                       <div className="flex items-center justify-between gap-2 text-xs text-app-muted">
                         <span>
                           {
-                            products.filter(
-                              (product) =>
-                                product.name
-                                  .toLocaleLowerCase("pt-MZ")
-                                  .includes(catalogNameFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                                product.code
-                                  .toLocaleLowerCase("pt-MZ")
-                                  .includes(catalogCodeFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                                (catalogBrandFilter === "all" ||
-                                  product.brand_id === catalogBrandFilter),
-                            ).length
+                            products.filter((product) => {
+                              const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
+                              const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
+                              return !term || [product.name, product.code, brandName]
+                                .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
+                            }).length
                           }{" "}
                           produtos
                         </span>
-                        <button
-                          onClick={() => setShowProductManagement((value) => !value)}
-                          className="inline-flex items-center gap-1 text-app-muted"
-                        >
-                          <MoreHorizontal className="size-4" />
-                          Gerir catálogo
-                        </button>
+                        <span className="text-[11px]">Pesquisa por nome, código ou marca</span>
                       </div>
-                      {showProductManagement && (
-                        <div className="app-card flex flex-wrap gap-3 p-3">
-                          <input
-                            aria-label="Filtrar por código"
-                            placeholder="Filtrar por código"
-                            className="app-input max-w-xs"
-                            value={catalogCodeFilter}
-                            onChange={(e) => setCatalogCodeFilter(e.target.value)}
-                          />
-                          <span className="self-center text-xs text-app-muted">
-                            Use as ações em cada produto para editar, ativar ou remover.
-                          </span>
-                        </div>
-                      )}
                       <div className="overflow-hidden rounded-xl border border-app-border bg-card">
                         <div className="hidden grid-cols-[minmax(220px,2fr)_minmax(100px,1fr)_minmax(100px,1fr)_minmax(90px,0.8fr)_minmax(260px,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
                           <span>Produto</span><span>Marca</span><span>Categoria</span><span>Preço</span><span className="text-right">Acções</span>
                         </div>
                         <div className="divide-y divide-app-border">
                           {products
-                            .filter(
-                              (product) =>
-                                product.name
-                                  .toLocaleLowerCase("pt-MZ")
-                                  .includes(catalogNameFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                                product.code
-                                  .toLocaleLowerCase("pt-MZ")
-                                  .includes(catalogCodeFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                                (catalogBrandFilter === "all" ||
-                                  product.brand_id === catalogBrandFilter),
-                            )
+                            .filter((product) => {
+                              const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
+                              const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
+                              return !term || [product.name, product.code, brandName]
+                                .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
+                            })
                             .map((product) => (
                               <article key={product.id} className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(220px,2fr)_minmax(100px,1fr)_minmax(100px,1fr)_minmax(90px,0.8fr)_minmax(260px,1.5fr)] lg:gap-3">
                                 <div className="flex min-w-0 items-center gap-3">
@@ -3012,11 +2959,12 @@ function Workspace() {
                           setEditingZone(null);
                           setNewZoneArea("");
                           setNewZoneName("");
+                          setCreatingMainZone(zones.length === 0);
                           setShowZoneForm(true);
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
                       >
-                        + Criar subzona
+                        + Criar zona / subzona
                       </button>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -3045,6 +2993,7 @@ function Workspace() {
                                           setEditingZone(zone);
                                           setNewZoneArea(zone.area);
                                           setNewZoneName(zone.name);
+                                          setCreatingMainZone(false);
                                           setShowZoneForm(true);
                                         }}
                                         className="rounded-md border bg-card px-2 py-1 text-xs text-app-blue"
@@ -3110,18 +3059,44 @@ function Workspace() {
                           <div className="mt-5 grid gap-3">
                             <label className="text-sm font-medium">
                               Zona principal
-                              <input
-                                required
-                                className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
-                                placeholder="Seleccione ou escreva a zona principal"
-                                list="existing-zone-areas"
-                                value={newZoneArea}
-                                onChange={(e) => setNewZoneArea(e.target.value)}
-                              />
-                              <datalist id="existing-zone-areas">
-                                {[...new Set(zones.map((zone) => zone.area))].map((area) => <option key={area} value={area} />)}
-                              </datalist>
-                              <p className="mt-1 text-xs text-app-muted">Pode repetir a mesma zona principal para adicionar várias subzonas.</p>
+                              {!creatingMainZone ? (
+                                <select
+                                  required
+                                  className="mt-1.5 w-full rounded-lg border bg-card px-3 py-2.5 font-normal"
+                                  value={newZoneArea}
+                                  onChange={(e) => {
+                                    if (e.target.value === "__new_main_zone__") {
+                                      setNewZoneArea("");
+                                      setCreatingMainZone(true);
+                                    } else {
+                                      setNewZoneArea(e.target.value);
+                                    }
+                                  }}
+                                >
+                                  <option value="">Seleccione a zona principal</option>
+                                  {[...new Set(zones.map((zone) => zone.area))].map((area) => (
+                                    <option key={area} value={area}>{area}</option>
+                                  ))}
+                                  <option value="__new_main_zone__">+ Criar nova zona principal</option>
+                                </select>
+                              ) : (
+                                <div className="mt-1.5 space-y-2">
+                                  <input
+                                    required
+                                    autoFocus
+                                    className="w-full rounded-lg border px-3 py-2.5 font-normal"
+                                    placeholder="Nome da nova zona principal"
+                                    value={newZoneArea}
+                                    onChange={(e) => setNewZoneArea(e.target.value)}
+                                  />
+                                  {zones.length > 0 && (
+                                    <button type="button" onClick={() => { setCreatingMainZone(false); setNewZoneArea(""); }} className="text-xs font-medium text-app-accent">
+                                      Escolher uma zona existente
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              <p className="mt-1 text-xs text-app-muted">A subzona será criada dentro da zona principal seleccionada. Uma zona pode ter várias subzonas.</p>
                             </label>
                             <label className="text-sm font-medium">
                               Subzona
