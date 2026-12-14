@@ -343,3 +343,9 @@ iframe[title*="Lovable"] {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+/* Remove os botões de seta das barras de scroll em todos os ecrãs, mantendo a rolagem normal. */
+::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
