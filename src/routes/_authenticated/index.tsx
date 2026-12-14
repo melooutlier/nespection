@@ -1679,6 +1679,7 @@ function Workspace() {
                       </div>
                     )}
                     {companyId ? (
+                    <>
                     <div className="space-y-3">
                       <div className="relative">
                         <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-app-muted">
@@ -1877,7 +1878,7 @@ function Workspace() {
                         text={t("Não existem produtos activos para esta pesquisa ou categoria.")}
                       />
                     )}
-                    </div>
+                    </>
                     ) : (
                       <Empty text={t("Seleccione o cliente antes de escolher produtos.")} />
                     )}

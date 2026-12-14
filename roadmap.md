@@ -25,3 +25,4 @@
 - [ ] Focus order reports and recent orders on today, with date and status filters and completion action.
 - [ ] Clarify and implement zone coverage (waiting for the location choice).
 - [ ] Verify order workflow in tests and the running app.
+- [ ] Fix the latest publishing build errors and verify the project builds again.
