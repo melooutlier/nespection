@@ -524,6 +524,7 @@ function Workspace() {
           created_by: userId,
           status: "draft",
           route_visit_id: activeVisitId,
+          notes: activeVisitId ? (visitNote.trim() || null) : null,
         })
         .select()
         .single();
@@ -539,9 +540,21 @@ function Workspace() {
       }));
       const { error: itemsError } = await supabase.from("order_items").insert(rows);
       if (itemsError) throw itemsError;
+      if (activeVisitId) {
+        const { error: visitError } = await supabase
+          .from("route_visits")
+          .update({
+            status: "completed",
+            notes: visitNote.trim() || null,
+            completed_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", activeVisitId);
+        if (visitError) throw visitError;
+      }
       const { error: submitError } = await supabase
         .from("orders")
-        .update({ status: "submitted" })
+        .update({ status: activeVisitId ? "completed" : "submitted" })
         .eq("id", order.id);
       if (submitError) throw submitError;
       draftOrderId = null;
@@ -638,7 +651,31 @@ function Workspace() {
     }
   }
 
+  async function openRouteVisit(visit: RouteVisit) {
+    let currentVisit = visit;
+    if (visit.status === "planned") {
+      const now = new Date().toISOString();
+      const { error } = await supabase
+        .from("route_visits")
+        .update({ status: "in_progress", started_at: now, updated_at: now })
+        .eq("id", visit.id);
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      currentVisit = { ...visit, status: "in_progress", started_at: now };
+      setRouteVisits((current) => current.map((item) => item.id === visit.id ? currentVisit : item));
+    }
+    setSelectedVisit(currentVisit);
+    setVisitNote(currentVisit.notes ?? "");
+    setPage("client");
+  }
+
   async function updateRouteVisit(visit: RouteVisit, status: RouteVisit["status"]) {
+    if (status === "completed" && !orders.some((order) => order.route_visit_id === visit.id && order.status !== "draft")) {
+      toast.error("Conclua primeiro a encomenda desta paragem.");
+      return;
+    }
     const now = new Date().toISOString();
     const { error } = await supabase
       .from("route_visits")
@@ -2419,14 +2456,25 @@ function Workspace() {
                       .map((route) => (
                         <div key={route.id} className="rounded-2xl border bg-card p-5">
                           <div className="flex flex-wrap justify-between gap-2">
-                            <h3 className="font-bold">Rota de {route.route_date}</h3>
-                            <span className="text-xs text-app-muted">
-                              Responsável:{" "}
-                              {users.find((u) => u.id === route.assigned_user_id)?.username ??
-                                (route.assigned_user_id === userId
-                                  ? username
-                                  : "Utilizador atribuído")}
-                            </span>
+                            <div>
+                              <h3 className="font-bold">Rota de {route.route_date}</h3>
+                              <span className="text-xs text-app-muted">
+                                Responsável:{" "}
+                                {users.find((u) => u.id === route.assigned_user_id)?.username ??
+                                  (route.assigned_user_id === userId
+                                    ? username
+                                    : "Utilizador atribuído")}
+                              </span>
+                            </div>
+                            {(() => {
+                              const stops = routeVisits.filter((visit) => visit.route_id === route.id);
+                              const closed = stops.length > 0 && stops.every((visit) => visit.status === "completed");
+                              return (
+                                <span className={`h-fit rounded-full px-3 py-1 text-xs font-bold ${closed ? "bg-app-accent/15 text-success" : "bg-app-orange/15 text-warning-foreground"}`}>
+                                  {closed ? "Rota encerrada" : "Rota em andamento"}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div className="mt-4 space-y-3">
                             {routeVisits
@@ -2462,30 +2510,18 @@ function Workspace() {
                                       )?.name ?? ""}
                                     </p>
                                   </div>
-                                  <button
-                                    onClick={() => {
-                                      setSelectedVisit(visit);
-                                      setVisitNote(visit.notes ?? "");
-                                      setPage("client");
-                                    }}
-                                    className="rounded-lg border px-3 py-2 text-sm font-semibold"
-                                  >
-                                    Abrir cliente
-                                  </button>
-                                  {!isAdmin &&
-                                    route.assigned_user_id === userId &&
-                                    (visit.status === "completed" ? (
-                                      <span className="rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
-                                        {t("✓ Concluída")}
-                                      </span>
-                                    ) : (
-                                      <button
-                                        onClick={() => void updateRouteVisit(visit, "completed")}
-                                        className="rounded-lg bg-app-accent px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-app-accent-hover"
-                                      >
-                                        {t("Confirmar conclusão")}
-                                      </button>
-                                    ))}
+                                  {visit.status === "completed" ? (
+                                    <span className="rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
+                                      ✓ Encomenda concluída
+                                    </span>
+                                  ) : (
+                                    <button
+                                      onClick={() => void openRouteVisit(visit)}
+                                      className="rounded-lg border px-3 py-2 text-sm font-semibold"
+                                    >
+                                      Abrir paragem
+                                    </button>
+                                  )}
                                 </div>
                               ))}
                           </div>
@@ -3132,12 +3168,12 @@ function Workspace() {
                     </section>
                     {showNotes && (
                       <section className="app-card p-4">
-                        <h3 className="font-bold">Anotações da visita</h3>
+                        <h3 className="font-bold">Anotação da encomenda</h3>
                         <textarea
                           id="visit-notes"
                           rows={5}
                           className="app-input mt-3"
-                          placeholder="Registe observações sobre esta visita..."
+                          placeholder="Registe observações que ficarão associadas à encomenda..."
                           value={visitNote}
                           onChange={(e) => setVisitNote(e.target.value)}
                         />
