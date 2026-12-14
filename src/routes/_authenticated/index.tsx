@@ -2564,11 +2564,12 @@ function Workspace() {
                                 </div>
                               </article>
                             ))}
-                          {!products.some((product) =>
-                            product.name.toLocaleLowerCase("pt-MZ").includes(catalogNameFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                            product.code.toLocaleLowerCase("pt-MZ").includes(catalogCodeFilter.trim().toLocaleLowerCase("pt-MZ")) &&
-                            (catalogBrandFilter === "all" || product.brand_id === catalogBrandFilter)
-                          ) && <div className="px-4 py-8 text-center text-sm text-app-muted">Nenhum produto encontrado.</div>}
+                          {!products.some((product) => {
+                            const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
+                            const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
+                            return !term || [product.name, product.code, brandName]
+                              .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
+                          }) && <div className="px-4 py-8 text-center text-sm text-app-muted">Nenhum produto encontrado.</div>}
                         </div>
                       </div>
                     </div>
