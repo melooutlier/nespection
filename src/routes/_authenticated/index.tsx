@@ -660,6 +660,13 @@ function Workspace() {
   }
 
   async function openRouteVisit(visit: RouteVisit) {
+    const previousStops = routeVisits.filter(
+      (item) => item.route_id === visit.route_id && item.position < visit.position,
+    );
+    if (previousStops.some((item) => item.status !== "completed")) {
+      toast.error("Conclua a paragem anterior antes de avançar para esta.");
+      return;
+    }
     let currentVisit = visit;
     if (visit.status === "planned") {
       const now = new Date().toISOString();
