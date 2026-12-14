@@ -1209,9 +1209,6 @@ function Workspace() {
                       >
                         <Icon className="size-[18px] shrink-0" />
                         <span className="flex-1">{t("Catálogo")}</span>
-                        <ChevronDown
-                          className={`size-3.5 ${catalogExpanded ? "rotate-180" : ""}`}
-                        />
                       </button>
                       {catalogExpanded && (
                         <div className="space-y-1 py-1">
