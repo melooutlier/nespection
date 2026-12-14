@@ -733,10 +733,10 @@ function Workspace() {
         .from("companies")
         .insert({
           name: newCompany.trim(),
-          short_name: newCompanyShortName.trim() || null,
-          address: newCompanyAddress.trim() || null,
-          reference: newCompanyReference.trim() || null,
-          zone_id: newCompanyZone || null,
+          short_name: null,
+          address: null,
+          reference: null,
+          zone_id: null,
         })
         .select("*")
         .single();
@@ -750,6 +750,7 @@ function Workspace() {
       setNewCompanyReference("");
       setNewCompanyZone("");
       setShowOrderClientForm(false);
+      setOrderClientSearch("");
       toast.success("Cliente criado e seleccionado para a vistoria.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível criar o cliente.");
@@ -1597,33 +1598,129 @@ function Workspace() {
                         <h2 className="text-2xl font-bold">{t("Catálogo")}</h2>
                         <p className="text-sm text-app-muted">Explore nosso catálogo de produtos</p>
                       </div>
-                      <button
-                        onClick={() => setCartOpen(true)}
-                        aria-label={`Abrir carrinho, ${cart.reduce((sum, item) => sum + item.quantity, 0)} unidades`}
-                        title="Abrir carrinho"
-                        className="relative grid size-12 place-items-center rounded-xl bg-app-accent text-primary-foreground shadow-sm transition hover:bg-app-accent-hover"
-                      >
-                        <ShoppingCart className="h-6 w-6" aria-hidden="true" />
-                        <span className="absolute -right-2 -top-2 grid min-h-6 min-w-6 place-items-center rounded-full border-2 border-card bg-card px-1 text-xs font-bold text-success">
-                          {cart.reduce((sum, item) => sum + item.quantity, 0)}
-                        </span>
-                      </button>
-                    </div>
-                    <section className="app-card space-y-3 p-4 sm:p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="text-sm font-semibold">{t("Cliente da encomenda")}</p>
-                          <p className="mt-1 text-xs text-app-muted">
-                            {t(cart.length ? "Esvazie o carrinho para mudar de cliente." : "Primeiro, seleccione o cliente onde será realizada a vistoria.")}
-                          </p>
-                        </div>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         {companyId && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-app-accent/10 px-2.5 py-1 text-xs font-semibold text-app-accent">
-                            <CheckCircle2 className="size-3.5" /> Cliente seleccionado
-                          </span>
+                          <div className="inline-flex max-w-[min(60vw,320px)] items-center gap-2 rounded-xl border border-app-accent/30 bg-app-accent/10 px-3 py-2">
+                            <Store className="size-4 shrink-0 text-app-accent" />
+                            <span className="min-w-0">
+                              <span className="block text-[10px] font-medium uppercase tracking-wide text-app-muted">Encomenda para</span>
+                              <span className="block truncate text-sm font-bold text-app-text">
+                                {companies.find((company) => company.id === companyId)?.short_name ||
+                                  companies.find((company) => company.id === companyId)?.name || "Cliente"}
+                              </span>
+                            </span>
+                            {!cart.length && (
+                              <button type="button" onClick={() => { setCompanyId(""); setActiveVisitId(null); setOrderClientSearch(""); }}
+                                className="ml-1 shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold text-app-accent hover:bg-app-accent/10">
+                                Alterar
+                              </button>
+                            )}
+                          </div>
                         )}
+                        <button
+                          onClick={() => setCartOpen(true)}
+                          aria-label={`Abrir carrinho, ${cart.reduce((sum, item) => sum + item.quantity, 0)} unidades`}
+                          title="Abrir carrinho"
+                          className="relative grid size-12 place-items-center rounded-xl bg-app-accent text-primary-foreground shadow-sm transition hover:bg-app-accent-hover"
+                        >
+                          <ShoppingCart className="h-6 w-6" aria-hidden="true" />
+                          <span className="absolute -right-2 -top-2 grid min-h-6 min-w-6 place-items-center rounded-full border-2 border-card bg-card px-1 text-xs font-bold text-success">
+                            {cart.reduce((sum, item) => sum + item.quantity, 0)}
+                          </span>
+                        </button>
                       </div>
-                      {companyId ? (
+                    </div>
+                    {!companyId && (
+                      <>
+                        <section className="app-card space-y-3 p-4 sm:p-5">
+                          <div>
+                            <p className="text-sm font-semibold">{t("Cliente da encomenda")}</p>
+                            <p className="mt-1 text-xs text-app-muted">Pesquise e seleccione o cliente para esta encomenda.</p>
+                          </div>
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
+                            <input
+                              id="order-company"
+                              type="search"
+                              autoComplete="off"
+                              className="app-input w-full pl-10"
+                              placeholder="Pesquisar cliente por nome ou nome curto…"
+                              value={orderClientSearch}
+                              onChange={(event) => setOrderClientSearch(event.target.value)}
+                            />
+                            {orderClientSearch && (
+                              <button type="button" aria-label="Limpar pesquisa" onClick={() => setOrderClientSearch("")}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-app-muted hover:bg-muted">
+                                <X className="size-4" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-app-border p-1">
+                            {activeCompanies
+                              .filter((company) => `${company.name} ${company.short_name ?? ""}`.toLocaleLowerCase("pt-MZ").includes(orderClientSearch.trim().toLocaleLowerCase("pt-MZ")))
+                              .map((company) => {
+                                const zone = zones.find((entry) => entry.id === company.zone_id);
+                                return (
+                                  <button
+                                    key={company.id}
+                                    type="button"
+                                    onClick={() => { setCompanyId(company.id); setActiveVisitId(null); setOrderClientSearch(""); }}
+                                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-app-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent"
+                                  >
+                                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-app-muted"><Store className="size-4" /></span>
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate text-sm font-semibold text-app-text">{company.short_name || company.name}</span>
+                                      <span className="mt-0.5 block truncate text-xs text-app-muted">
+                                        {[company.name !== company.short_name ? company.name : null, zone ? `${zone.area} · ${zone.name}` : company.address].filter(Boolean).join(" · ") || "Cliente"}
+                                      </span>
+                                    </span>
+                                    <ChevronRight className="size-4 shrink-0 text-app-muted" />
+                                  </button>
+                                );
+                              })}
+                            {!activeCompanies.some((company) => `${company.name} ${company.short_name ?? ""}`.toLocaleLowerCase("pt-MZ").includes(orderClientSearch.trim().toLocaleLowerCase("pt-MZ"))) && (
+                              <p className="px-3 py-6 text-center text-sm text-app-muted">Nenhum cliente encontrado.</p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { setNewCompany(""); setShowOrderClientForm(true); }}
+                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-app-accent/60 px-3 py-3 text-sm font-semibold text-app-accent transition hover:bg-app-accent/10"
+                          >
+                            <Plus className="size-4" /> Novo cliente
+                          </button>
+                        </section>
+                        {showOrderClientForm && (
+                          <div className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-foreground/55 p-3 backdrop-blur-[2px] sm:p-5">
+                            <form
+                              onSubmit={(event) => { event.preventDefault(); void createOrderClient(); }}
+                              className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-app-border bg-card shadow-2xl"
+                            >
+                              <div className="flex items-start justify-between gap-4 border-b border-app-border px-5 py-4">
+                                <div>
+                                  <h3 className="text-lg font-bold text-app-text">Adicionar cliente</h3>
+                                  <p className="mt-1 text-sm text-app-muted">Introduza apenas o nome. Os administradores completarão os restantes dados.</p>
+                                </div>
+                                <button type="button" aria-label="Fechar formulário" onClick={() => setShowOrderClientForm(false)}
+                                  className="rounded-lg p-2 text-app-muted transition hover:bg-muted"><X className="size-5" /></button>
+                              </div>
+                              <div className="p-5">
+                                <label htmlFor="order-new-company-name" className="mb-1.5 block text-sm font-semibold text-app-text">Nome do cliente <span className="text-destructive">*</span></label>
+                                <input id="order-new-company-name" required autoFocus maxLength={140} className="app-input w-full"
+                                  placeholder="Escreva o nome do cliente" value={newCompany} onChange={(event) => setNewCompany(event.target.value)} />
+                              </div>
+                              <div className="flex flex-col-reverse gap-2 border-t border-app-border bg-app-shell/60 px-5 py-4 sm:flex-row sm:justify-end">
+                                <button type="button" onClick={() => setShowOrderClientForm(false)} className="rounded-xl border border-app-border bg-card px-4 py-2.5 text-sm font-semibold text-app-text hover:bg-muted">Cancelar</button>
+                                <button type="submit" disabled={busy || !newCompany.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-app-accent px-5 py-2.5 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
+                                  {busy ? "A guardar…" : <><Check className="size-4" /> Criar e seleccionar</>}
+                                </button>
+                              </div>
+                            </form>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {companyId ? (
                         <div className="flex flex-col gap-3 rounded-xl border border-app-accent/30 bg-app-accent/5 p-3 sm:flex-row sm:items-center sm:justify-between">
                           <div className="flex min-w-0 items-start gap-3">
                             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-app-accent/10 text-app-accent">
