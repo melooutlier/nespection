@@ -1663,8 +1663,8 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
-                        <h2 className="text-2xl font-bold">{t("Catálogo")}</h2>
-                        <p className="text-sm text-app-muted">Explore nosso catálogo de produtos</p>
+                        <h2 className="text-2xl font-bold">{!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}</h2>
+                        <p className="text-sm text-app-muted">{!companyId && !pendingOrderCompanyName ? "Seleccione um cliente ou crie um novo para iniciar a encomenda." : "Explore nosso catálogo de produtos"}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         {companyId && (
@@ -1685,7 +1685,7 @@ function Workspace() {
                             )}
                           </div>
                         )}
-                        <button
+                        {(companyId || pendingOrderCompanyName) && <button
                           onClick={() => setCartOpen(true)}
                           aria-label={`Abrir carrinho, ${cart.reduce((sum, item) => sum + item.quantity, 0)} unidades`}
                           title="Abrir carrinho"
@@ -1695,7 +1695,7 @@ function Workspace() {
                           <span className="absolute -right-2 -top-2 grid min-h-6 min-w-6 place-items-center rounded-full border-2 border-card bg-card px-1 text-xs font-bold text-success">
                             {cart.reduce((sum, item) => sum + item.quantity, 0)}
                           </span>
-                        </button>
+                        </button>}
                       </div>
                     </div>
                     {!companyId && !pendingOrderCompanyName && (
