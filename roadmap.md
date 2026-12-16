@@ -26,4 +26,3 @@
 - [ ] Clarify and implement zone coverage (waiting for the location choice).
 - [x] Verify order workflow in tests and the running app (6 tests pass; signed-in browser flow verified).
 - [x] Fix the latest publishing build errors and verify the project builds again.
-- [ ] Investigate and fix the newest preview/publishing syntax failure reported on December 15.
