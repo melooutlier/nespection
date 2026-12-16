@@ -1667,7 +1667,7 @@ function Workspace() {
                         <p className="text-sm text-app-muted">{!companyId && !pendingOrderCompanyName ? "Seleccione um cliente ou crie um novo para iniciar a encomenda." : "Explore nosso catálogo de produtos"}</p>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
-                        {companyId && (
+                        {(companyId || pendingOrderCompanyName) && (
                           <div className="inline-flex max-w-[min(60vw,320px)] items-center gap-2 rounded-xl border border-app-accent/30 bg-app-accent/10 px-3 py-2">
                             <Store className="size-4 shrink-0 text-app-accent" />
                             <span className="min-w-0">
