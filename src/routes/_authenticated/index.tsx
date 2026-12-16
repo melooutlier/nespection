@@ -3090,7 +3090,7 @@ function Workspace() {
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
                       >
-                        + Criar zona / subzona
+                        + Criar zona
                       </button>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
