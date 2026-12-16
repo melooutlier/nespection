@@ -328,6 +328,7 @@ function Workspace() {
   const [catalogView, setCatalogView] = useState<"grid" | "list">("grid");
   const [productSort, setProductSort] = useState("name");
   const [companyId, setCompanyId] = useState("");
+  const [pendingOrderCompanyName, setPendingOrderCompanyName] = useState("");
   const [orderClientSearch, setOrderClientSearch] = useState("");
   const [showOrderClientForm, setShowOrderClientForm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -492,7 +493,7 @@ function Workspace() {
   );
 
   function addToCart(product: Product) {
-    if (!canStartOrder(companyId, companies)) {
+    if (!companyId && !pendingOrderCompanyName.trim()) {
       toast.error(t("Seleccione o cliente antes de escolher produtos."));
       return;
     }
@@ -508,7 +509,7 @@ function Workspace() {
   }
 
   async function finalizeOrder() {
-    if (!canStartOrder(companyId, companies)) {
+    if (!companyId && !pendingOrderCompanyName.trim()) {
       toast.error(t("Seleccione o cliente da encomenda."));
       return;
     }
@@ -518,11 +519,23 @@ function Workspace() {
     }
     setBusy(true);
     let draftOrderId: string | null = null;
+    let provisionalCompanyId: string | null = null;
     try {
+      let orderCompanyId = companyId;
+      if (!orderCompanyId && pendingOrderCompanyName.trim()) {
+        const { data: provisionalCompany, error: companyError } = await supabase
+          .from("companies")
+          .insert({ name: pendingOrderCompanyName.trim(), short_name: null, address: null, reference: null, zone_id: null })
+          .select("*")
+          .single();
+        if (companyError) throw companyError;
+        provisionalCompanyId = provisionalCompany.id;
+        orderCompanyId = provisionalCompany.id;
+      }
       const { data: order, error } = await supabase
         .from("orders")
         .insert({
-          company_id: companyId,
+          company_id: orderCompanyId,
           created_by: userId,
           status: "draft",
           route_visit_id: activeVisitId,
@@ -560,8 +573,13 @@ function Workspace() {
         .eq("id", order.id);
       if (submitError) throw submitError;
       draftOrderId = null;
+      if (provisionalCompanyId) {
+        setCompanies((current) => [...current, { id: provisionalCompanyId!, name: pendingOrderCompanyName.trim(), short_name: null, address: null, reference: null, zone_id: null, active: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } as Company].sort((a, b) => a.name.localeCompare(b.name, "pt")));
+      }
+      setPendingOrderCompanyName("");
       setCart([]);
       setCompanyId("");
+      setPendingOrderCompanyName("");
       setActiveVisitId(null);
       setCartOpen(false);
       setPage("history");
@@ -571,6 +589,9 @@ function Workspace() {
     } catch (error) {
       if (draftOrderId) {
         await supabase.from("orders").delete().eq("id", draftOrderId);
+      }
+      if (provisionalCompanyId) {
+        await supabase.from("companies").delete().eq("id", provisionalCompanyId);
         if (activeVisitId) {
           await supabase
             .from("route_visits")
@@ -796,36 +817,14 @@ function Workspace() {
       toast.error("Indique o nome completo do cliente.");
       return;
     }
-    setBusy(true);
-    try {
-      const { data, error } = await supabase
-        .from("companies")
-        .insert({
-          name: newCompany.trim(),
-          short_name: null,
-          address: null,
-          reference: null,
-          zone_id: null,
-        })
-        .select("*")
-        .single();
-      if (error) throw error;
-      setCompanies((current) => [...current, data].sort((a, b) => a.name.localeCompare(b.name, "pt")));
-      setCompanyId(data.id);
-      setActiveVisitId(null);
-      setNewCompany("");
-      setNewCompanyShortName("");
-      setNewCompanyAddress("");
-      setNewCompanyReference("");
-      setNewCompanyZone("");
-      setShowOrderClientForm(false);
-      setOrderClientSearch("");
-      toast.success("Cliente criado e seleccionado para a vistoria.");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível criar o cliente.");
-    } finally {
-      setBusy(false);
-    }
+    setPendingOrderCompanyName(newCompany.trim());
+    setCompanyId("");
+    setActiveVisitId(null);
+    setNewCompany("");
+    setShowOrderClientForm(false);
+    setOrderClientSearch("");
+    setPage("orders");
+    toast.success("Cliente temporário seleccionado. Só será registado ao finalizar a encomenda.");
   }
 
   async function toggleCompany(company: Company) {
@@ -1674,12 +1673,12 @@ function Workspace() {
                             <span className="min-w-0">
                               <span className="block text-[10px] font-medium uppercase tracking-wide text-app-muted">Encomenda para</span>
                               <span className="block truncate text-sm font-bold text-app-text">
-                                {companies.find((company) => company.id === companyId)?.short_name ||
+                                {pendingOrderCompanyName || companies.find((company) => company.id === companyId)?.short_name ||
                                   companies.find((company) => company.id === companyId)?.name || "Cliente"}
                               </span>
                             </span>
                             {!cart.length && (
-                              <button type="button" onClick={() => { setCompanyId(""); setActiveVisitId(null); setOrderClientSearch(""); }}
+                              <button type="button" onClick={() => { setCompanyId(""); setPendingOrderCompanyName(""); setActiveVisitId(null); setOrderClientSearch(""); }}
                                 className="ml-1 shrink-0 rounded-md px-1.5 py-1 text-xs font-semibold text-app-accent hover:bg-app-accent/10">
                                 Alterar
                               </button>
@@ -1699,7 +1698,7 @@ function Workspace() {
                         </button>
                       </div>
                     </div>
-                    {!companyId && (
+                    {!companyId && !pendingOrderCompanyName && (
                       <>
                         <section className="app-card space-y-3 p-4 sm:p-5">
                           <div>
@@ -1733,7 +1732,7 @@ function Workspace() {
                                   <button
                                     key={company.id}
                                     type="button"
-                                    onClick={() => { setCompanyId(company.id); setActiveVisitId(null); setOrderClientSearch(""); }}
+                                    onClick={() => { setCompanyId(company.id); setPendingOrderCompanyName(""); setActiveVisitId(null); setOrderClientSearch(""); setPage("orders"); }}
                                     className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-app-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent"
                                   >
                                     <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-app-muted"><Store className="size-4" /></span>
