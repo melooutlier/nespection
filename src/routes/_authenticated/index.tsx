@@ -1294,10 +1294,10 @@ function Workspace() {
           >
             <div className="flex h-[68px] shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-4">
               <div className="flex items-center gap-2.5">
-                <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-linear-to-b from-app-lime to-app-accent shadow-sm">
-                  <Check className="size-5" strokeWidth={3} />
-                </div>
-                <span className="text-base font-extrabold tracking-tight">NESPECTION</span>
+                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
+                  <Package className="size-5" strokeWidth={2} />
+                </span>
+                <span className="font-display text-base font-bold tracking-tight">NESPECTION</span>
               </div>
               <button
                 type="button"
