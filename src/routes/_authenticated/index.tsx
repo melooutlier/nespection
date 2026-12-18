@@ -110,7 +110,8 @@ function Workspace() {
   const [catalogExpanded, setCatalogExpanded] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [selectedZoneId, setSelectedZoneId] = useState("");
+  const [selectedArea, setSelectedArea] = useState("");
+  const [expandedAreas, setExpandedAreas] = useState<string[]>([]);
   const [expandedZoneIds, setExpandedZoneIds] = useState<string[]>([]);
   const [showRouteForm, setShowRouteForm] = useState(false);
   const [brandMenu, setBrandMenu] = useState<string | null>(null);
@@ -344,7 +345,9 @@ function Workspace() {
   const [newCompanyAddress, setNewCompanyAddress] = useState("");
   const [newCompanyReference, setNewCompanyReference] = useState("");
   const [newCompanyZone, setNewCompanyZone] = useState("");
+  const [newZoneArea, setNewZoneArea] = useState("");
   const [newZoneName, setNewZoneName] = useState("");
+  const [creatingMainZone, setCreatingMainZone] = useState(false);
   const [showZoneForm, setShowZoneForm] = useState(false);
   const [editingZone, setEditingZone] = useState<Zone | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -770,26 +773,24 @@ function Workspace() {
   }
 
   async function createZone() {
-    if (!newZoneName.trim()) {
-      toast.error("Indique o nome da zona.");
+    if (!newZoneArea.trim() || !newZoneName.trim()) {
+      toast.error("Indique a zona principal e o nome da subzona.");
       return;
     }
-    const zoneName = newZoneName.trim();
     const query = editingZone
       ? supabase
           .from("zones")
-          .update({ area: zoneName, name: zoneName })
+          .update({ area: newZoneArea.trim(), name: newZoneName.trim() })
           .eq("id", editingZone.id)
-      : supabase.from("zones").insert({ area: zoneName, name: zoneName });
+      : supabase.from("zones").insert({ area: newZoneArea.trim(), name: newZoneName.trim() });
     const { error } = await query;
     if (error) toast.error(error.message);
     else {
       setNewZoneArea("");
       setNewZoneName("");
       setEditingZone(null);
-      setShowZoneForm(false);
       await loadData();
-      toast.success(editingZone ? "Zona actualizada." : "Zona criada.");
+      toast.success(editingZone ? "Subzona actualizada." : "Subzona criada.");
     }
   }
 
@@ -800,20 +801,20 @@ function Workspace() {
       .eq("id", zone.id);
     if (error) toast.error(error.message);
     else {
-      toast.success(zone.active ? "Zona desactivada." : "Zona activada.");
+      toast.success(zone.active ? "Subzona desactivada." : "Subzona activada.");
       await loadData();
     }
   }
 
   async function deleteZone(zone: Zone) {
     setConfirmation({
-      message: `Remover a zona "${zone.name}"? Os clientes associados serão preservados, mas ficarão sem zona atribuída.`,
+      message: `Remover a subzona "${zone.name}"? Os clientes associados serão preservados, mas ficarão sem subzona atribuída.`,
       action: async () => {
         const { error } = await supabase.from("zones").delete().eq("id", zone.id);
         if (error) toast.error(error.message);
         else {
           setExpandedZoneIds((current) => current.filter((id) => id !== zone.id));
-          toast.success("Zona removida.");
+          toast.success("Subzona removida.");
           await loadData();
         }
       },
@@ -1262,12 +1263,10 @@ function Workspace() {
     if (!["products", "brands", "categories"].includes(target)) setCatalogExpanded(false);
     if (window.innerWidth < 768) setSidebarOpen(false);
   };
-  const selectedZone = selectedZoneId === "__unassigned__"
-    ? null
-    : zones.find((zone) => zone.id === selectedZoneId) ?? zones[0] ?? null;
-  const selectedZoneCompanies = selectedZone
-    ? companies.filter((company) => company.active && company.zone_id === selectedZone.id)
-    : companies.filter((company) => company.active && !company.zone_id);
+  const areaNames = [...new Set(zones.map((zone) => zone.area))];
+  const currentArea = areaNames.includes(selectedArea)
+    ? selectedArea
+    : (areaNames[0] ?? "Sem zona atribuída");
   const pendingVisits = routeVisits.filter(
     (visit) => visit.status === "planned" || visit.status === "in_progress",
   );
@@ -1357,7 +1356,7 @@ function Workspace() {
             </nav>
           </aside>
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6">
+            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
               <button
                 aria-label="Alternar menu"
                 onClick={() => setSidebarOpen((value) => !value)}
@@ -1442,7 +1441,7 @@ function Workspace() {
                 )}
               </div>
             </header>
-            <div className="mx-auto max-w-[1600px] px-3 py-4 sm:px-6 sm:py-6">
+            <div className="mx-auto max-w-[1480px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
               <section className="min-w-0">
                 {page === "home" && (
                   <div className="space-y-4 sm:space-y-6">
@@ -1454,7 +1453,7 @@ function Workspace() {
                         {t("Controle encomendas, rotas, produtos e clientes num único lugar.")}
                       </p>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
                       {[
                         { label: t("Encomendas"), value: visibleOrders.length },
                         { label: t("Rotas"), value: routes.length },
@@ -1463,12 +1462,12 @@ function Workspace() {
                       ].map((metric) => (
                         <div
                           key={metric.label}
-                          className="flex aspect-[1.65/1] flex-col justify-center rounded-xl border bg-card px-3 py-2 shadow-sm sm:aspect-auto sm:rounded-2xl sm:p-5"
+                          className="app-card flex aspect-[1.65/1] flex-col justify-center px-3.5 py-3 sm:aspect-auto sm:p-5"
                         >
-                          <p className="text-[11px] leading-tight text-app-muted sm:text-sm">
+                          <p className="text-xs leading-tight text-app-muted sm:text-sm">
                             {metric.label}
                           </p>
-                          <p className="mt-1 text-xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
+                          <p className="mt-1 text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
                             {metric.value}
                           </p>
                         </div>
@@ -1478,7 +1477,7 @@ function Workspace() {
                       <h3 className="mb-2 text-sm font-bold sm:mb-3 sm:text-base">
                         {t("Acesso rápido")}
                       </h3>
-                      <div className="grid grid-cols-1 gap-2 sm:gap-3 lg:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-2">
                         {nav
                           .filter((item) => item.id !== "dashboard")
                           .map((item) => {
@@ -1489,7 +1488,7 @@ function Workspace() {
                                 onClick={() =>
                                   setPage(item.id === "catalog" ? "products" : item.id)
                                 }
-                                className="flex min-h-16 items-center gap-4 rounded-2xl border bg-card px-4 py-4 text-left shadow-sm transition hover:border-app-accent sm:min-h-20 sm:gap-5 sm:px-5 sm:py-5 lg:min-h-14 lg:gap-3 lg:px-4 lg:py-3"
+                                className="app-card-interactive flex min-h-14 items-center gap-3.5 px-4 py-3.5 text-left sm:min-h-16 sm:gap-4 sm:px-5 sm:py-4"
                               >
                                 <Icon className="size-7 shrink-0 text-success sm:size-9 lg:size-6" />
                                 <span className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg lg:text-sm">
@@ -1559,7 +1558,7 @@ function Workspace() {
                           background: `conic-gradient(var(--app-accent) ${value}%, var(--app-border) 0)`,
                         }}
                       >
-                        <div className="grid size-[68px] place-items-center rounded-full bg-card text-xl font-extrabold text-app-text">
+                        <div className="grid size-[68px] place-items-center rounded-full bg-card text-xl font-extrabold tabular-nums text-app-text">
                           {value}%
                         </div>
                       </div>
@@ -1572,8 +1571,8 @@ function Workspace() {
                           </h2>
                           <p className="text-sm text-app-muted">Visão geral da sua operação</p>
                         </div>
-                        <div className="grid gap-3 md:grid-cols-3">
-                          <div className="flex min-h-[104px] items-center gap-3 rounded-xl border border-app-blue/10 bg-linear-to-br from-app-blue/5 to-card p-4 shadow-sm">
+                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                          <div className="app-card flex min-h-[104px] items-center gap-3.5 border-app-blue/15 bg-linear-to-br from-app-blue/5 to-card p-4 sm:p-5">
                             <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-blue/10 text-app-blue">
                               <ShoppingCart className="size-6" />
                             </div>
@@ -1581,21 +1580,21 @@ function Workspace() {
                               <p className="text-xs font-semibold text-app-muted">
                                 Total de Encomendas
                               </p>
-                              <p className="mt-0.5 text-3xl font-extrabold leading-none text-app-text">
+                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
                                 {orders.length}
                               </p>
-                              <p className="mt-2 text-[10px] text-app-muted">
+                              <p className="mt-2 text-[11px] text-app-muted">
                                 Últimas 10 encomendas
                               </p>
                             </div>
                           </div>
-                          <div className="flex min-h-[104px] items-center gap-3 rounded-xl border border-app-border bg-card p-4 shadow-sm">
+                          <div className="app-card flex min-h-[104px] items-center gap-3.5 p-4 sm:p-5">
                             <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-accent/10 text-success">
                               <MapPin className="size-6" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-semibold text-app-muted">Rotas</p>
-                              <p className="mt-0.5 text-3xl font-extrabold leading-none text-app-text">
+                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
                                 {routePercent}%
                               </p>
                               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -1606,13 +1605,13 @@ function Workspace() {
                               </div>
                             </div>
                           </div>
-                          <div className="flex min-h-[104px] items-center gap-3 rounded-xl border border-app-border bg-card p-4 shadow-sm">
+                          <div className="app-card flex min-h-[104px] items-center gap-3.5 p-4 sm:col-span-2 sm:p-5 lg:col-span-1">
                             <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-accent/15 text-success">
                               <ClipboardList className="size-6" />
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="text-xs font-semibold text-app-muted">Visitas</p>
-                              <p className="mt-0.5 text-3xl font-extrabold leading-none text-app-text">
+                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
                                 {visitPercent}%
                               </p>
                               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
@@ -1624,8 +1623,8 @@ function Workspace() {
                             </div>
                           </div>
                         </div>
-                        <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,2.1fr)_minmax(210px,1fr)]">
-                          <section className="overflow-hidden rounded-xl border border-app-border bg-card shadow-sm">
+                        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(240px,1fr)] xl:grid-cols-[minmax(0,2.1fr)_minmax(260px,1fr)]">
+                          <section className="app-card overflow-hidden">
                             <div className="flex items-center justify-between border-b border-app-border px-4 py-3">
                               <h3 className="text-sm font-extrabold text-app-text">
                                 {t("Encomendas do dia")}
@@ -1677,30 +1676,30 @@ function Workspace() {
                               )}
                             </div>
                           </section>
-                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
-                            <section className="rounded-xl border border-app-border bg-card p-3 shadow-sm">
+                          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-1">
+                            <section className="app-card p-4">
                               <h3 className="text-xs font-extrabold text-app-text">
                                 Progresso das Rotas
                               </h3>
                               <div className="mt-3">
                                 <ProgressRing value={routePercent} />
                               </div>
-                              <p className="mt-2 text-center text-xs font-bold text-app-text">
+                              <p className="mt-2.5 text-center text-xs font-bold tabular-nums text-app-text">
                                 {completedRoutes} de {routes.length} rotas
                               </p>
-                              <p className="text-center text-[10px] text-app-muted">concluídas</p>
+                              <p className="text-center text-[11px] text-app-muted">concluídas</p>
                             </section>
-                            <section className="rounded-xl border border-app-border bg-card p-3 shadow-sm">
+                            <section className="app-card p-4">
                               <h3 className="text-xs font-extrabold text-app-text">
                                 Progresso das Visitas
                               </h3>
                               <div className="mt-3">
                                 <ProgressRing value={visitPercent} />
                               </div>
-                              <p className="mt-2 text-center text-xs font-bold text-app-text">
+                              <p className="mt-2.5 text-center text-xs font-bold tabular-nums text-app-text">
                                 {completedVisits} de {routeVisits.length} visitas
                               </p>
-                              <p className="text-center text-[10px] text-app-muted">concluídas</p>
+                              <p className="text-center text-[11px] text-app-muted">concluídas</p>
                             </section>
                           </div>
                         </div>
@@ -1888,7 +1887,7 @@ function Workspace() {
                         </label>
                         <select
                           aria-label="Filtrar por categoria"
-                          className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                          className="app-select"
                           value={categoryFilter}
                           onChange={(e) => setCategoryFilter(e.target.value)}
                         >
@@ -1913,7 +1912,7 @@ function Workspace() {
                         </label>
                         <select
                           aria-label={t("Ordenar por:")}
-                          className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                          className="app-select"
                           value={productSort}
                           onChange={(e) => setProductSort(e.target.value)}
                         >
@@ -1945,8 +1944,8 @@ function Workspace() {
                     <div
                       className={
                         catalogView === "grid"
-                          ? "grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
-                          : "space-y-2"
+                          ? "grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+                          : "space-y-2.5"
                       }
                     >
                       {[...filteredProducts]
@@ -2252,53 +2251,56 @@ function Workspace() {
                         </button>
                       )}
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-[220px_minmax(0,1fr)]">
-                      <section className="app-card overflow-hidden">
+                    <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)]">
+                      <section className="app-card min-w-0 overflow-hidden">
                         <h3 className="border-b border-app-border px-4 py-3 text-sm font-bold">
                           Zonas
                         </h3>
                         <div className="space-y-1 p-2">
-                          {zones.map((zone) => (
+                          {[...areaNames, "Sem zona atribuída"].map((area) => (
                             <button
-                              key={zone.id}
-                              onClick={() => setSelectedZoneId(zone.id)}
-                              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm ${selectedZone?.id === zone.id ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
+                              key={area}
+                              onClick={() => setSelectedArea(area)}
+                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm transition ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
                             >
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span className={`h-4 w-1 shrink-0 rounded-full ${selectedZone?.id === zone.id ? "bg-app-accent" : "bg-app-border"}`} />
-                                <span className="truncate">{zone.name}</span>
-                              </span>
-                              <span className="text-xs text-app-muted">{companies.filter((company) => company.active && company.zone_id === zone.id).length}</span>
+                              <span
+                                className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
+                              />
+                              {area}
                             </button>
                           ))}
-                          <button
-                            onClick={() => setSelectedZoneId("__unassigned__")}
-                            className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm ${!selectedZone ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
-                          >
-                            <span className="flex items-center gap-2">
-                              <span className={`h-4 w-1 rounded-full ${!selectedZone ? "bg-app-accent" : "bg-app-border"}`} />
-                              Sem zona atribuída
-                            </span>
-                            <span className="text-xs text-app-muted">{companies.filter((company) => company.active && !company.zone_id).length}</span>
-                          </button>
                         </div>
                       </section>
                       <section className="app-card overflow-hidden">
                         <h3 className="border-b border-app-border px-4 py-3 font-bold">
-                          {selectedZone ? `Zona: ${selectedZone.name}` : "Clientes sem zona atribuída"}
+                          Zona: {selectedArea || currentArea}
                         </h3>
-                        <div className="space-y-2 p-4">
-                          {selectedZoneCompanies.map((company) => (
-                            <div key={company.id} className="flex items-start gap-3 rounded-lg bg-app-shell p-3 text-sm">
-                              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-app-accent" />
-                              <span className="min-w-0">
-                                <span className="block font-semibold">{company.short_name || company.name}</span>
-                                {company.address && <span className="mt-0.5 block text-xs text-app-muted">{company.address}</span>}
-                              </span>
+                        <div className="space-y-4 p-4">
+                          {((selectedArea || currentArea) === "Sem zona atribuída"
+                            ? [{ id: "", name: "Clientes sem zona" }]
+                            : zones.filter((zone) => zone.area === (selectedArea || currentArea))
+                          ).map((zone) => (
+                            <div key={zone.id}>
+                              <h4 className="mb-2 text-sm font-bold">{zone.name}</h4>
+                              <div className="space-y-2">
+                                {activeCompanies
+                                  .filter((company) =>
+                                    zone.id ? company.zone_id === zone.id : !company.zone_id,
+                                  )
+                                  .map((company) => (
+                                    <div
+                                      key={company.id}
+                                      className="flex items-center gap-3 text-sm"
+                                    >
+                                      <CheckCircle2 className="size-4 shrink-0 text-app-accent" />
+                                      <span>{company.short_name || company.name}</span>
+                                    </div>
+                                  ))}
+                              </div>
                             </div>
                           ))}
-                          {!selectedZoneCompanies.length && (
-                            <p className="text-sm text-app-muted">Ainda não existem clientes nesta zona.</p>
+                          {!activeCompanies.length && (
+                            <p className="text-sm text-app-muted">Ainda não existem clientes.</p>
                           )}
                         </div>
                       </section>
@@ -2315,11 +2317,11 @@ function Workspace() {
                       </label>
                     </div>
                     {isAdmin && showRouteForm && (
-                      <div className="rounded-2xl border bg-card p-5">
+                      <div className="app-card p-4 sm:p-5">
                         <h3 className="font-bold">{t("Atribuir rota diária")}</h3>
-                        <div className="mt-3 grid gap-3 md:grid-cols-2">
+                        <div className="mt-3 grid gap-3 lg:grid-cols-2">
                           <select
-                            className="rounded-xl border px-3 py-3"
+                            className="app-select w-full py-2.5"
                             value={assignedUser}
                             onChange={(e) => setAssignedUser(e.target.value)}
                           >
@@ -2332,23 +2334,23 @@ function Workspace() {
                                 </option>
                               ))}
                           </select>
-                          <p className="rounded-xl bg-app-shell px-3 py-3 text-sm text-app-muted">
+                          <p className="rounded-xl bg-app-shell px-3.5 py-2.5 text-sm text-app-muted">
                             {t("Seleccione os clientes pela ordem em que devem ser visitados.")}
                           </p>
                         </div>
-                        <div className="mt-3 space-y-4">
+                        <div className="mt-4 space-y-4">
                           {zones.map((zone) => (
-                            <section key={zone.id} className="rounded-xl border p-3">
-                              <h4 className="mb-2 text-sm font-bold">
+                            <section key={zone.id} className="rounded-xl border border-app-border p-3.5">
+                              <h4 className="mb-2.5 text-sm font-bold">
                                 {zone.area} · {zone.name}
                               </h4>
-                              <div className="grid gap-2 sm:grid-cols-2">
+                              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                                 {activeCompanies
                                   .filter((company) => company.zone_id === zone.id)
                                   .map((company) => (
                                     <label
                                       key={company.id}
-                                      className="flex items-center gap-2 rounded-lg bg-app-shell p-3 text-sm"
+                                      className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-app-shell p-3 text-sm transition hover:bg-muted/70"
                                     >
                                       <input
                                         type="checkbox"
@@ -2361,22 +2363,22 @@ function Workspace() {
                                           )
                                         }
                                       />
-                                      {company.short_name || company.name}
+                                      <span className="truncate">{company.short_name || company.name}</span>
                                     </label>
                                   ))}
                               </div>
                             </section>
                           ))}
                           {activeCompanies.some((company) => !company.zone_id) && (
-                            <section className="rounded-xl border p-3">
-                              <h4 className="mb-2 text-sm font-bold">Sem zona atribuída</h4>
-                              <div className="grid gap-2 sm:grid-cols-2">
+                            <section className="rounded-xl border border-app-border p-3.5">
+                              <h4 className="mb-2.5 text-sm font-bold">Sem zona atribuída</h4>
+                              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                                 {activeCompanies
                                   .filter((company) => !company.zone_id)
                                   .map((company) => (
                                     <label
                                       key={company.id}
-                                      className="flex items-center gap-2 rounded-lg bg-app-shell p-3 text-sm"
+                                      className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-app-shell p-3 text-sm transition hover:bg-muted/70"
                                     >
                                       <input
                                         type="checkbox"
@@ -2389,7 +2391,7 @@ function Workspace() {
                                           )
                                         }
                                       />
-                                      {company.short_name || company.name}
+                                      <span className="truncate">{company.short_name || company.name}</span>
                                     </label>
                                   ))}
                               </div>
@@ -2399,7 +2401,7 @@ function Workspace() {
                         <button
                           disabled={busy}
                           onClick={() => void createRoute()}
-                          className="mt-4 rounded-xl bg-app-accent px-4 py-3 text-sm font-semibold text-primary-foreground"
+                          className="app-button mt-4"
                         >
                           {t("Guardar rota")}
                         </button>
@@ -2411,7 +2413,7 @@ function Workspace() {
                           r.route_date === routeDate && (isAdmin || r.assigned_user_id === userId),
                       )
                       .map((route) => (
-                        <div key={route.id} className="rounded-2xl border bg-card p-5">
+                        <div key={route.id} className="app-card p-4 sm:p-5">
                           <div className="flex flex-wrap justify-between gap-2">
                             <div>
                               <h3 className="font-bold">Rota de {route.route_date}</h3>
@@ -2475,7 +2477,7 @@ function Workspace() {
                                   ) : (
                                     <button
                                       onClick={() => void openRouteVisit(visit)}
-                                      className="rounded-lg border px-3 py-2 text-sm font-semibold"
+                                      className="app-secondary-button min-h-9 px-3.5 text-sm"
                                     >
                                       Abrir paragem
                                     </button>
@@ -2749,7 +2751,7 @@ function Workspace() {
                           </label>
                           <select
                             aria-label="Filtrar produtos por categoria"
-                            className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                            className="app-select"
                             value={adminCategoryFilter}
                             onChange={(e) => setAdminCategoryFilter(e.target.value)}
                           >
@@ -2771,7 +2773,7 @@ function Workspace() {
                           </label>
                           <select
                             aria-label={t("Ordenar por:")}
-                            className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                            className="app-select"
                             value={adminProductSort}
                             onChange={(e) =>
                               setAdminProductSort(e.target.value === "code" ? "code" : "name")
@@ -2803,8 +2805,8 @@ function Workspace() {
                         </div>
                       </div>
                       {adminProductView === "list" ? (
-                        <div className="overflow-hidden rounded-xl border border-app-border bg-card shadow-xs">
-                          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
+                        <div className="app-card overflow-hidden">
+                          <div className="hidden grid-cols-[minmax(0,2fr)_minmax(90px,0.75fr)_minmax(110px,0.9fr)_minmax(105px,0.75fr)_auto] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted xl:grid">
                             <span>Produto</span>
                             <span>Marca</span>
                             <span>Categoria</span>
@@ -2815,7 +2817,7 @@ function Workspace() {
                             {filteredAdminProducts.map((product) => (
                               <article
                                 key={product.id}
-                                className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] lg:gap-3"
+                                className="grid grid-cols-1 items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-muted/30 sm:px-4 md:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,2fr)_minmax(90px,0.75fr)_minmax(110px,0.9fr)_minmax(105px,0.75fr)_auto] xl:gap-3"
                               >
                                 <div className="flex min-w-0 items-center gap-3">
                                   <div className="product-photo grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg border border-app-border/60 p-1.5">
@@ -2849,9 +2851,9 @@ function Workspace() {
                                     </p>
                                   </div>
                                 </div>
-                                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-app-shell/55 p-2.5 lg:contents lg:bg-transparent lg:p-0">
-                                  <div className="min-w-0 lg:block">
-                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-app-shell/55 p-2.5 md:col-span-2 md:grid-cols-3 xl:contents xl:bg-transparent xl:p-0">
+                                  <div className="min-w-0 xl:block">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">
                                       Marca:{" "}
                                     </span>
                                     <span className="truncate text-xs text-app-text">
@@ -2859,8 +2861,8 @@ function Workspace() {
                                         ?.name ?? "—"}
                                     </span>
                                   </div>
-                                  <div className="min-w-0 overflow-hidden lg:block">
-                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                  <div className="min-w-0 overflow-hidden xl:block">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">
                                       Categoria:{" "}
                                     </span>
                                     <span
@@ -2876,8 +2878,8 @@ function Workspace() {
                                       )?.name ?? "—"}
                                     </span>
                                   </div>
-                                  <div className="col-span-2 min-w-0 whitespace-nowrap lg:col-span-1">
-                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                  <div className="col-span-2 min-w-0 whitespace-nowrap md:col-span-1">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">
                                       Preço:{" "}
                                     </span>
                                     <span className="text-sm font-bold tabular-nums text-app-text">
@@ -2889,7 +2891,7 @@ function Workspace() {
                                     </span>
                                   </div>
                                 </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-app-border pt-2 lg:justify-end lg:border-0 lg:pt-0">
+                                <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-app-border pt-2.5 md:col-start-2 md:row-start-1 md:justify-end md:border-0 md:pt-0 xl:col-start-auto xl:row-start-auto">
                                   <button
                                     aria-label={`Editar ${product.name}`}
                                     onClick={() => startProductEdit(product)}
@@ -2925,7 +2927,7 @@ function Workspace() {
                         </div>
                       ) : (
                         <>
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
                             {filteredAdminProducts.map((product) => (
                               <article
                                 key={product.id}
@@ -3037,15 +3039,15 @@ function Workspace() {
                         + Criar categoria
                       </button>
                     </div>
-                    <div className="rounded-2xl border bg-card p-4 divide-y">
+                    <div className="app-card divide-y divide-app-border overflow-hidden">
                       {categories.map((category) => (
                         <div
                           key={category.id}
-                          className="flex flex-wrap items-center justify-between gap-3 py-3"
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30"
                         >
-                          <div>
-                            <p className="font-semibold">{category.name}</p>
-                            <p className="text-xs text-app-muted">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-app-text">{category.name}</p>
+                            <p className="text-xs text-app-muted tabular-nums">
                               {
                                 products.filter((product) => product.category_id === category.id)
                                   .length
@@ -3053,28 +3055,30 @@ function Workspace() {
                               produtos associados · {category.active ? "Ativa" : "Inativa"}
                             </p>
                           </div>
-                          <div className="flex gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               onClick={() => {
                                 setEditingCategory(category);
                                 setNewCategory(category.name);
                                 setShowCategoryForm(true);
                               }}
-                              className="rounded-md border px-2.5 py-1.5 text-xs font-medium text-app-blue"
+                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
                             >
-                              Editar
+                              <Pencil className="size-3.5 text-app-blue" />
+                              <span>Editar</span>
                             </button>
                             <button
                               onClick={() => void deleteCategory(category)}
-                              className="rounded-md border px-2.5 py-1.5 text-xs font-medium text-destructive"
+                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive"
                             >
-                              Eliminar
+                              <Trash2 className="size-3.5 text-destructive" />
+                              <span>Eliminar</span>
                             </button>
                             <button
                               onClick={() => void toggleCategory(category)}
-                              className="rounded-md border px-2.5 py-1.5 text-xs font-medium text-app-text"
+                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
                             >
-                              {category.active ? "Desactivar" : "Activar"}
+                              <span>{category.active ? "Desactivar" : "Activar"}</span>
                             </button>
                           </div>
                         </div>
@@ -3165,13 +3169,13 @@ function Workspace() {
                         + Criar marca
                       </button>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-app-border bg-card shadow-xs">
-                      <div className="hidden grid-cols-[minmax(220px,2fr)_minmax(120px,1fr)_minmax(100px,0.8fr)_minmax(260px,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
+                    <div className="app-card overflow-hidden">
+                      <div className="hidden grid-cols-[minmax(0,2fr)_minmax(90px,0.75fr)_minmax(110px,0.8fr)_auto] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted xl:grid">
                         <span>Marca</span><span>Produtos</span><span>Estado</span><span className="text-right">Acções</span>
                       </div>
                       <div className="divide-y divide-app-border">
                         {brands.map((brand) => (
-                          <article key={brand.id} className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(220px,2fr)_minmax(120px,1fr)_minmax(100px,0.8fr)_minmax(260px,1.5fr)] lg:gap-3">
+                          <article key={brand.id} className="grid grid-cols-1 items-center gap-3 px-3.5 py-3.5 transition-colors hover:bg-muted/30 sm:px-4 md:grid-cols-[minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,2fr)_minmax(90px,0.75fr)_minmax(110px,0.8fr)_auto] xl:gap-3">
                             <button
                               onClick={() => {
                                 setAdminBrandFilter(brand.id);
@@ -3187,9 +3191,11 @@ function Workspace() {
                                 <span className="block text-xs text-app-muted">Abrir produtos desta marca</span>
                               </span>
                             </button>
-                            <div><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Produtos: </span><span className="text-xs tabular-nums text-app-text">{products.filter((product) => product.brand_id === brand.id).length}</span></div>
-                            <div><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Estado: </span><span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold ${brand.active ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-500"}`}>{brand.active ? "Activa" : "Desactivada"}</span></div>
-                            <div className="flex flex-wrap items-center gap-1.5 border-t border-app-border pt-2 lg:justify-end lg:border-0 lg:pt-0">
+                            <div className="flex flex-wrap items-center gap-4 md:col-span-2 xl:contents">
+                              <div><span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">Produtos: </span><span className="text-xs font-medium tabular-nums text-app-text">{products.filter((product) => product.brand_id === brand.id).length}</span></div>
+                              <div><span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">Estado: </span><span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold ${brand.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}>{brand.active ? "Activa" : "Desactivada"}</span></div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 border-t border-app-border pt-2.5 md:col-start-2 md:row-start-1 md:justify-end md:border-0 md:pt-0 xl:col-start-auto xl:row-start-auto">
                               <button
                                 aria-label={`Editar ${brand.name}`}
                                 onClick={() => { setEditingBrand(brand); setNewBrand(brand.name); setShowBrandForm(true); }}
@@ -3405,13 +3411,15 @@ function Workspace() {
                       <div>
                         <h2 className="text-2xl font-bold">Zonas</h2>
                         <p className="text-sm text-app-muted">
-                          Cada zona pode abranger vários endereços de clientes.
+                          Organize os clientes por zona e subzona.
                         </p>
                       </div>
                       <button
                         onClick={() => {
                           setEditingZone(null);
+                          setNewZoneArea("");
                           setNewZoneName("");
+                          setCreatingMainZone(zones.length === 0);
                           setShowZoneForm(true);
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
@@ -3419,77 +3427,106 @@ function Workspace() {
                         + Criar zona
                       </button>
                     </div>
-                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                      {zones.map((zone) => {
-                        const zoneCompanies = companies.filter((company) => company.zone_id === zone.id);
-                        const clientsExpanded = expandedZoneIds.includes(zone.id);
+                    <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+                      {[...new Set(zones.map((zone) => zone.area))].map((area) => {
+                        const areaZones = zones.filter((zone) => zone.area === area);
+                        const expanded = expandedAreas.includes(area);
                         return (
-                          <article key={zone.id} className="overflow-hidden rounded-2xl border bg-card">
-                            <div className="flex items-start justify-between gap-3 p-4">
-                              <button
-                                type="button"
-                                aria-expanded={clientsExpanded}
-                                onClick={() => setExpandedZoneIds((current) =>
-                                  current.includes(zone.id) ? current.filter((id) => id !== zone.id) : [...current, zone.id],
-                                )}
-                                className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                              >
-                                <ChevronRight className={`mt-0.5 size-4 shrink-0 transition-transform ${clientsExpanded ? "rotate-90" : ""}`} />
-                                <span className="min-w-0">
-                                  <span className="block font-bold">{zone.name}</span>
-                                  <span className="mt-1 block text-xs text-app-muted">
-                                    {zoneCompanies.length} clientes · {zone.active ? "Activa" : "Inactiva"}
-                                  </span>
-                                </span>
-                              </button>
-                              <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                                <button
-                                  onClick={() => {
-                                    setEditingZone(zone);
-                                    setNewZoneName(zone.name);
-                                    setShowZoneForm(true);
-                                  }}
-                                  className="rounded-md border bg-card px-2 py-1 text-xs text-app-blue"
-                                >
-                                  Editar
-                                </button>
-                                <button
-                                  onClick={() => void deleteZone(zone)}
-                                  className="rounded-md border bg-card px-2 py-1 text-xs text-destructive"
-                                >
-                                  Eliminar
-                                </button>
-                                <button
-                                  onClick={() => void toggleZone(zone)}
-                                  className="rounded-md border bg-card px-2 py-1 text-xs"
-                                >
-                                  {zone.active ? "Desactivar" : "Activar"}
-                                </button>
+                          <article key={area} className="app-card overflow-hidden">
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              onClick={() => setExpandedAreas((current) =>
+                                current.includes(area) ? current.filter((item) => item !== area) : [...current, area],
+                              )}
+                              className="flex w-full items-center justify-between gap-3 p-4 text-left transition-colors hover:bg-app-shell/70"
+                            >
+                              <div>
+                                <h3 className="font-bold text-app-text">{area}</h3>
+                                <p className="mt-1 text-xs text-app-muted tabular-nums">
+                                  {areaZones.length} subzonas · {areaZones.reduce((sum, zone) => sum + companies.filter((company) => company.zone_id === zone.id).length, 0)} clientes
+                                </p>
                               </div>
-                            </div>
-                            {clientsExpanded && (
-                              <div className="space-y-2 border-t bg-app-shell p-3">
-                                {zoneCompanies.map((company) => (
-                                  <div key={company.id} className="rounded-lg bg-card px-3 py-2">
-                                    <p className="text-sm font-medium">{company.short_name || company.name}</p>
-                                    {company.address && <p className="mt-0.5 text-xs text-app-muted">{company.address}</p>}
-                                  </div>
-                                ))}
-                                {!zoneCompanies.length && <p className="text-xs text-app-muted">Ainda não existem clientes nesta zona.</p>}
+                              <ChevronRight className={`size-5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} />
+                            </button>
+                            {expanded && (
+                              <div className="space-y-2 border-t border-app-border p-3">
+                                {areaZones.map((zone) => {
+                                  const zoneCompanies = companies.filter((company) => company.zone_id === zone.id);
+                                  const clientsExpanded = expandedZoneIds.includes(zone.id);
+                                  return (
+                                    <div key={zone.id} className="rounded-xl bg-app-shell p-3">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <button
+                                          type="button"
+                                          aria-expanded={clientsExpanded}
+                                          onClick={() => setExpandedZoneIds((current) =>
+                                            current.includes(zone.id) ? current.filter((id) => id !== zone.id) : [...current, zone.id],
+                                          )}
+                                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                        >
+                                          <ChevronRight className={`size-4 shrink-0 transition-transform ${clientsExpanded ? "rotate-90" : ""}`} />
+                                          <span className="min-w-0">
+                                            <span className="block truncate text-sm font-semibold">{zone.name}</span>
+                                            <span className="block text-xs text-app-muted tabular-nums">
+                                              {zoneCompanies.length} clientes · {zone.active ? "Activa" : "Inactiva"}
+                                            </span>
+                                          </span>
+                                        </button>
+                                        <div className="flex shrink-0 flex-wrap gap-1">
+                                          <button
+                                            onClick={() => {
+                                              setEditingZone(zone);
+                                              setNewZoneArea(zone.area);
+                                              setNewZoneName(zone.name);
+                                              setCreatingMainZone(false);
+                                              setShowZoneForm(true);
+                                            }}
+                                            className="app-secondary-button min-h-7 px-2 text-xs text-app-blue"
+                                          >
+                                            Editar
+                                          </button>
+                                          <button
+                                            onClick={() => void deleteZone(zone)}
+                                            className="app-secondary-button min-h-7 px-2 text-xs text-destructive"
+                                          >
+                                            Eliminar
+                                          </button>
+                                          <button
+                                            onClick={() => void toggleZone(zone)}
+                                            className="app-secondary-button min-h-7 px-2 text-xs"
+                                          >
+                                            {zone.active ? "Desactivar" : "Activar"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                      {clientsExpanded && (
+                                        <div className="mt-3 space-y-2 border-t pt-2">
+                                          {zoneCompanies.map((company) => (
+                                            <div key={company.id} className="rounded-lg bg-card px-3 py-2">
+                                              <p className="text-sm font-medium">{company.short_name || company.name}</p>
+                                              {company.address && <p className="text-xs text-app-muted">{company.address}</p>}
+                                            </div>
+                                          ))}
+                                          {!zoneCompanies.length && <p className="text-xs text-app-muted">Ainda não existem clientes nesta subzona.</p>}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
                           </article>
                         );
                       })}
-                      {!zones.length && <p className="text-sm text-app-muted">Ainda não existem zonas registadas.</p>}
                     </div>
                     {showZoneForm && (
                       <div
                         className="fixed inset-0 z-[90] grid place-items-center bg-foreground/50 p-4"
                         onMouseDown={(e) => {
                           if (e.target === e.currentTarget) {
-                              setShowZoneForm(false);
-                              setEditingZone(null);
+                            setShowZoneForm(false);
+                            setEditingZone(null);
                           }
                         }}
                       >
@@ -3503,7 +3540,7 @@ function Workspace() {
                         >
                           <div className="flex items-center justify-between">
                             <h3 className="text-lg font-bold">
-                              {editingZone ? "Editar zona" : "Criar zona"}
+                              {editingZone ? "Editar subzona" : "Criar subzona"}
                             </h3>
                             <button
                               type="button"
@@ -3517,18 +3554,59 @@ function Workspace() {
                               <X className="size-4" />
                             </button>
                           </div>
-                          <label className="mt-5 block text-sm font-medium">
-                            Nome da zona
-                            <input
-                              required
-                              autoFocus
-                              className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
-                              placeholder="Ex.: Zimpeto"
-                              value={newZoneName}
-                              onChange={(e) => setNewZoneName(e.target.value)}
-                            />
-                            <span className="mt-1 block text-xs text-app-muted">As localizações e moradas são registadas no cadastro de cada cliente.</span>
-                          </label>
+                          <div className="mt-5 grid gap-3">
+                            <label className="text-sm font-medium">
+                              Zona principal
+                              {!creatingMainZone ? (
+                                <select
+                                  required
+                                  className="mt-1.5 w-full rounded-lg border bg-card px-3 py-2.5 font-normal"
+                                  value={newZoneArea}
+                                  onChange={(e) => {
+                                    if (e.target.value === "__new_main_zone__") {
+                                      setNewZoneArea("");
+                                      setCreatingMainZone(true);
+                                    } else {
+                                      setNewZoneArea(e.target.value);
+                                    }
+                                  }}
+                                >
+                                  <option value="">Seleccione a zona principal</option>
+                                  {[...new Set(zones.map((zone) => zone.area))].map((area) => (
+                                    <option key={area} value={area}>{area}</option>
+                                  ))}
+                                  <option value="__new_main_zone__">+ Criar nova zona principal</option>
+                                </select>
+                              ) : (
+                                <div className="mt-1.5 space-y-2">
+                                  <input
+                                    required
+                                    autoFocus
+                                    className="w-full rounded-lg border px-3 py-2.5 font-normal"
+                                    placeholder="Nome da nova zona principal"
+                                    value={newZoneArea}
+                                    onChange={(e) => setNewZoneArea(e.target.value)}
+                                  />
+                                  {zones.length > 0 && (
+                                    <button type="button" onClick={() => { setCreatingMainZone(false); setNewZoneArea(""); }} className="text-xs font-medium text-app-accent">
+                                      Escolher uma zona existente
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              <p className="mt-1 text-xs text-app-muted">A subzona será criada dentro da zona principal seleccionada. Uma zona pode ter várias subzonas.</p>
+                            </label>
+                            <label className="text-sm font-medium">
+                              Subzona
+                              <input
+                                required
+                                className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
+                                placeholder="Ex.: Zona A"
+                                value={newZoneName}
+                                onChange={(e) => setNewZoneName(e.target.value)}
+                              />
+                            </label>
+                          </div>
                           <div className="mt-5 flex justify-end gap-2">
                             <button
                               type="button"
@@ -3541,7 +3619,7 @@ function Workspace() {
                               Cancelar
                             </button>
                             <button className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground">
-                              {editingZone ? "Guardar alterações" : "Criar zona"}
+                              {editingZone ? "Guardar alterações" : "Criar subzona"}
                             </button>
                           </div>
                         </form>
@@ -3674,7 +3752,7 @@ function Workspace() {
                             onChange={(e) => setEditedCompanyReference(e.target.value)}
                           />
                           <select
-                            className="rounded-lg border border-app-border bg-card px-3 py-2.5 text-sm"
+                            className="app-select w-full py-2.5"
                             value={editedCompanyZone}
                             onChange={(e) => setEditedCompanyZone(e.target.value)}
                           >
@@ -3703,7 +3781,7 @@ function Workspace() {
                         </form>
                       </div>
                     )}
-                    <div className="overflow-hidden rounded-xl border border-app-border bg-card shadow-sm">
+                    <div className="app-card overflow-hidden">
                       <div className="overflow-x-auto">
                         <table className="w-full min-w-[760px] border-collapse text-left text-sm">
                           <thead className="bg-app-shell text-app-text">
@@ -3810,7 +3888,7 @@ function Workspace() {
                           <button
                             key={number}
                             onClick={() => setCompanyPage(number)}
-                            className={`grid size-9 place-items-center rounded-lg border text-sm font-semibold ${companyPage === number ? "border-app-accent bg-app-accent text-primary-foreground" : "border-app-border text-app-text hover:bg-app-shell"}`}
+                            className={`grid size-9 place-items-center rounded-lg border text-sm font-semibold tabular-nums transition ${companyPage === number ? "border-app-accent bg-app-accent text-primary-foreground" : "border-app-border text-app-text hover:bg-app-shell"}`}
                           >
                             {number}
                           </button>
@@ -3852,14 +3930,14 @@ function Workspace() {
                         + Criar utilizador
                       </button>
                     </div>
-                    <div className="rounded-2xl border bg-card p-4 divide-y">
+                    <div className="app-card divide-y divide-app-border overflow-hidden">
                       {users.map((u) => (
                         <div
                           key={u.id}
-                          className="flex flex-wrap items-center justify-between gap-3 py-3"
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30"
                         >
-                          <div>
-                            <p className="font-semibold">{u.username}</p>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-app-text">{u.username}</p>
                             <p className="text-xs text-app-muted">
                               {t(u.isAdmin ? "Administrador" : "Utilizador")} ·{" "}
                               {t(u.active ? "Activo" : "Desactivado")}
@@ -3871,9 +3949,10 @@ function Workspace() {
                                 setEditingUser(u);
                                 setShowUserForm(true);
                               }}
-                              className="rounded-md border px-2.5 py-1.5 text-xs font-medium text-app-blue"
+                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
                             >
-                              {t("Editar")}
+                              <Pencil className="size-3.5 text-app-blue" />
+                              <span>{t("Editar")}</span>
                             </button>
                             <button
                               type="button"
@@ -3896,10 +3975,11 @@ function Workspace() {
                                   },
                                 })
                               }
-                              className="rounded-md border border-destructive/30 px-2.5 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
+                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
                               title={u.id === userId ? "Não pode eliminar a sua própria conta" : "Eliminar utilizador"}
                             >
-                              {t("Eliminar")}
+                              <Trash2 className="size-3.5 text-destructive" />
+                              <span>{t("Eliminar")}</span>
                             </button>
                           </div>
                         </div>
@@ -4027,7 +4107,7 @@ function Workspace() {
                         </p>
                       </div>
                       <select
-                        className="w-full rounded-xl border border-app-border bg-card px-3 py-2 text-sm sm:w-auto"
+                        className="app-select w-full py-2.5 sm:w-auto"
                         value={historyFilter}
                         aria-label={t("Filtrar por cliente")}
                         onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderCompany: e.target.value }) })}
@@ -4046,7 +4126,7 @@ function Workspace() {
                           onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderDate: e.target.value }) })} />
                       </label>
                       <label className="min-w-[160px] flex-1 text-sm font-semibold sm:flex-none">{t("Estado das encomendas")}
-                        <select aria-label={t("Estado das encomendas")} className="app-input mt-1 block" value={historyStatus}
+                        <select aria-label={t("Estado das encomendas")} className="app-select mt-1 block w-full py-2.5" value={historyStatus}
                           onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderStatus: e.target.value }) })}>
                           <option value="all">{t("Todos os estados")}</option>
                           <option value="submitted">{t("Em andamento")}</option>
@@ -4084,7 +4164,7 @@ function Workspace() {
                               )}
                               <button
                                 onClick={() => void exportOrder(order)}
-                                className="rounded-lg border px-3 py-2 text-sm font-semibold"
+                                className="app-secondary-button min-h-9 px-3.5 text-sm"
                               >
                                 {t("Exportar Excel")}
                               </button>

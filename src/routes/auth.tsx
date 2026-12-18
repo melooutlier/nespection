@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useServerFn } from "@tanstack/react-start";
 import { loginStatus, usernameLogin } from "@/lib/username-login.functions";
 import { INVALID_CREDENTIALS, loginCredentialsSchema, setupCredentialsSchema } from "@/lib/login-credentials";
+import warehouse from "@/assets/welcome-warehouse.jpg.asset.json";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -85,11 +86,11 @@ function AuthPage() {
   }
 
   return (
-    <main className="relative flex h-[100dvh] min-h-[100svh] max-h-[100dvh] items-center justify-center overflow-hidden bg-[#003d2b] p-0">
+    <main className="relative flex min-h-dvh items-stretch justify-center overflow-x-clip bg-[#003d2b] p-0">
       <div aria-hidden="true" className="pointer-events-none absolute -left-24 top-[48%] h-72 w-72 rounded-full bg-[#bcebd7]/50 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-28 h-96 w-96 rounded-full bg-[#c7f2df]/70 blur-3xl" />
-      <div className="relative grid h-full min-h-0 w-full max-h-none max-w-none grid-cols-1 overflow-hidden rounded-none bg-[#003d2b] shadow-none lg:grid-cols-[1fr_0.95fr]">
-        <section className="flex min-h-0 flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-[#003d2b] via-[#003626] to-[#002d22] px-5 py-5 text-center text-white sm:px-9 lg:px-12">
+      <div className="relative grid min-h-dvh w-full grid-cols-1 overflow-hidden bg-[#003d2b] md:grid-cols-[1.05fr_0.95fr]">
+        <section className="flex min-h-0 flex-col items-center justify-center bg-gradient-to-br from-[#003d2b] via-[#003626] to-[#002d22] px-5 py-8 text-center text-white sm:px-8 lg:px-12">
           <div className="mb-5 flex shrink-0 items-center justify-center gap-3 sm:mb-7">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-[#28e47b] to-[#00a85a] shadow-lg shadow-emerald-950/30 sm:h-12 sm:w-12">
               <Package className="h-7 w-7 text-[#003d2b]" strokeWidth={2.4} />
@@ -123,21 +124,21 @@ function AuthPage() {
             {setupAvailable && <Button type="button" variant="ghost" className="h-9 w-full text-sm text-emerald-100 hover:bg-white/10 hover:text-white" onClick={() => setMode(isSetup ? "login" : "setup")}>{isSetup ? "Já tenho uma conta" : "Criar primeiro administrador"}</Button>}
           </form>
         </section>
-        <aside className="relative hidden min-h-0 overflow-hidden lg:flex lg:flex-col lg:justify-center lg:px-10 xl:px-12">
-          <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: "url('https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1600&q=85')" }} />
+        <aside className="relative hidden min-h-0 overflow-hidden md:flex md:flex-col md:justify-center md:px-8 lg:px-12">
+          <img src={warehouse.url} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover object-center" />
           <div className="absolute inset-0 bg-gradient-to-br from-[#002d21]/95 via-[#003d2b]/80 to-[#001f18]/65" />
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_80%_85%,rgba(0,214,111,0.24),transparent_38%)]" />
           <div className="relative z-10 mx-auto w-full max-w-md">
-            <h2 className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-[36px]">Gestão de<span className="block text-[#39e783]">Encomendas e Rotas</span></h2>
-            <div className="mt-8 space-y-4">
+            <h2 className="text-2xl font-bold leading-tight tracking-tight text-white lg:text-3xl xl:text-[36px]">Gestão de<span className="block text-[#39e783]">Encomendas e Rotas</span></h2>
+            <div className="mt-7 space-y-4 lg:mt-8">
               {[
                 { icon: Package, label: "Controlo de encomendas" },
                 { icon: MapPinned, label: "Planeamento de rotas" },
                 { icon: BarChart3, label: "Histórico e relatórios" },
               ].map(({ icon: Icon, label }) => (
                 <div key={label} className="flex items-center gap-4">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#5be99b]/70 bg-emerald-950/35 text-[#75f0ad] shadow-[0_0_22px_rgba(26,211,116,0.12)]"><Icon className="h-7 w-7" strokeWidth={1.8} /></div>
-                  <span className="text-base font-medium text-white">{label}</span>
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#5be99b]/70 bg-emerald-950/35 text-[#75f0ad] shadow-[0_0_22px_rgba(26,211,116,0.12)] lg:h-12 lg:w-12"><Icon className="h-6 w-6 lg:h-7 lg:w-7" strokeWidth={1.8} /></div>
+                  <span className="text-sm font-medium text-white lg:text-base">{label}</span>
                 </div>
               ))}
             </div>
