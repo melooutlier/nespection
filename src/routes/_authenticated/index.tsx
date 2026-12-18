@@ -47,6 +47,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { RestoreProductImagesButton } from "@/components/restore-product-images-button";
 import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
+import { manageZoneFn } from "@/lib/zones.functions";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -111,6 +112,7 @@ function Workspace() {
   const navigate = Route.useNavigate();
   const submitOrderServer = useServerFn(submitOrderFn);
   const completeOrderServer = useServerFn(completeOrderFn);
+  const manageZoneServer = useServerFn(manageZoneFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -903,21 +905,42 @@ function Workspace() {
     }
   }
 
-  async function createZone() {
-    if (!newZoneArea.trim() || !newZoneName.trim()) {
-      toast.error("Indique a zona principal e o nome da subzona.");
-      return;
-    }
+  async function createZone(): Promise<boolean> {
     const targetArea = newZoneArea.trim();
-    const query = editingZone
-      ? supabase
-          .from("zones")
-          .update({ area: targetArea, name: newZoneName.trim() })
-          .eq("id", editingZone.id)
-      : supabase.from("zones").insert({ area: targetArea, name: newZoneName.trim() });
-    const { error } = await query;
-    if (error) toast.error(error.message);
-    else {
+    const targetName = newZoneName.trim();
+    if (!targetArea || !targetName) {
+      toast.error("Indique a zona principal e o nome da subzona.");
+      return false;
+    }
+    const isEditing = Boolean(editingZone);
+    setBusy(true);
+    try {
+      const serverResult = await manageZoneServer({
+        data: editingZone
+          ? { action: "update", id: editingZone.id, area: targetArea, name: targetName }
+          : { action: "create", area: targetArea, name: targetName },
+      });
+
+      if (serverResult.mode === "client") {
+        const duplicate = zones.some(
+          (zone) =>
+            zone.id !== editingZone?.id &&
+            zone.area.trim().toLocaleLowerCase("pt-MZ") === targetArea.toLocaleLowerCase("pt-MZ") &&
+            zone.name.trim().toLocaleLowerCase("pt-MZ") === targetName.toLocaleLowerCase("pt-MZ"),
+        );
+        if (duplicate) {
+          throw new Error("Já existe uma subzona com este nome nesta zona principal.");
+        }
+        const query = editingZone
+          ? supabase
+              .from("zones")
+              .update({ area: targetArea, name: targetName })
+              .eq("id", editingZone.id)
+          : supabase.from("zones").insert({ area: targetArea, name: targetName });
+        const { error } = await query;
+        if (error) throw error;
+      }
+
       if (activeZoneArea !== null) {
         setActiveZoneArea(targetArea);
       }
@@ -925,19 +948,49 @@ function Workspace() {
       setNewZoneName("");
       setEditingZone(null);
       await loadData();
-      toast.success(editingZone ? "Subzona actualizada." : "Subzona criada.");
+      toast.success(isEditing ? "Subzona actualizada." : "Subzona criada.");
+      return true;
+    } catch (error) {
+      const rawMessage =
+        error instanceof Error
+          ? error.message
+          : error &&
+              typeof error === "object" &&
+              "message" in error &&
+              typeof (error as { message: unknown }).message === "string"
+            ? (error as { message: string }).message
+            : "Não foi possível guardar a zona.";
+      const message =
+        rawMessage.includes("zones_area_name_unique") ||
+        rawMessage.toLowerCase().includes("duplicate key")
+          ? "Já existe uma subzona com este nome nesta zona principal."
+          : rawMessage;
+      toast.error(message);
+      return false;
+    } finally {
+      setBusy(false);
     }
   }
 
   async function toggleZone(zone: Zone) {
-    const { error } = await supabase
-      .from("zones")
-      .update({ active: !zone.active })
-      .eq("id", zone.id);
-    if (error) toast.error(error.message);
-    else {
+    setBusy(true);
+    try {
+      const serverResult = await manageZoneServer({
+        data: { action: "toggle", id: zone.id, active: !zone.active },
+      });
+      if (serverResult.mode === "client") {
+        const { error } = await supabase
+          .from("zones")
+          .update({ active: !zone.active })
+          .eq("id", zone.id);
+        if (error) throw error;
+      }
       toast.success(zone.active ? "Subzona desactivada." : "Subzona activada.");
       await loadData();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível actualizar a subzona.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -945,9 +998,15 @@ function Workspace() {
     setConfirmation({
       message: `Remover a subzona "${zone.name}"? Os clientes associados serão preservados, mas ficarão sem subzona atribuída.`,
       action: async () => {
-        const { error } = await supabase.from("zones").delete().eq("id", zone.id);
-        if (error) toast.error(error.message);
-        else {
+        setBusy(true);
+        try {
+          const serverResult = await manageZoneServer({
+            data: { action: "delete", id: zone.id },
+          });
+          if (serverResult.mode === "client") {
+            const { error } = await supabase.from("zones").delete().eq("id", zone.id);
+            if (error) throw error;
+          }
           if (activeSubzoneId === zone.id) {
             setActiveSubzoneId(null);
             setSubzoneClientSearch("");
@@ -960,6 +1019,10 @@ function Workspace() {
           }
           toast.success("Subzona removida.");
           await loadData();
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : "Não foi possível remover a subzona.");
+        } finally {
+          setBusy(false);
         }
       },
     });
@@ -4299,10 +4362,10 @@ function Workspace() {
                         }}
                       >
                         <form
-                          onSubmit={(e) => {
+                          onSubmit={async (e) => {
                             e.preventDefault();
-                            void createZone();
-                            setShowZoneForm(false);
+                            const saved = await createZone();
+                            if (saved) setShowZoneForm(false);
                           }}
                           className="w-full max-w-lg rounded-2xl bg-card p-6 shadow-2xl"
                         >
@@ -4386,7 +4449,11 @@ function Workspace() {
                             >
                               Cancelar
                             </button>
-                            <button className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground">
+                            <button
+                              type="submit"
+                              disabled={busy}
+                              className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                            >
                               {editingZone ? "Guardar alterações" : "Criar subzona"}
                             </button>
                           </div>
