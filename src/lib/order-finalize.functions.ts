@@ -27,3 +27,13 @@ export const submitOrderFn = createServerFn({ method: "POST" })
     const { submitOrderOnServer } = await import("./order-finalize.server");
     return submitOrderOnServer(context.userId, data);
   });
+
+export const completeOrderFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ orderId: z.string().min(1).max(100) }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { completeOrderOnServer } = await import("./order-finalize.server");
+    return completeOrderOnServer(context.userId, data.orderId);
+  });

@@ -46,7 +46,7 @@ import {
 import { useServerFn } from "@tanstack/react-start";
 import { RestoreProductImagesButton } from "@/components/restore-product-images-button";
 import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
-import { submitOrderFn } from "@/lib/order-finalize.functions";
+import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -110,6 +110,7 @@ function Workspace() {
   const orderSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const submitOrderServer = useServerFn(submitOrderFn);
+  const completeOrderServer = useServerFn(completeOrderFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -652,22 +653,11 @@ function Workspace() {
         }));
         const { error: itemsError } = await supabase.from("order_items").insert(rows);
         if (itemsError) throw itemsError;
-        const targetStatus = completedFromVisitId ? "completed" : "submitted";
         const { error: submitError } = await supabase
           .from("orders")
-          .update({ status: targetStatus })
+          .update({ status: "submitted" })
           .eq("id", order.id);
-        if (submitError) {
-          if (targetStatus === "completed") {
-            const { error: fallbackError } = await supabase
-              .from("orders")
-              .update({ status: "submitted" })
-              .eq("id", order.id);
-            if (fallbackError) throw fallbackError;
-          } else {
-            throw submitError;
-          }
-        }
+        if (submitError) throw submitError;
         draftOrderId = null;
         if (provisionalCompanyId) {
           setCompanies((current) =>
@@ -1352,14 +1342,46 @@ function Workspace() {
   }
 
   async function updateOrderStatus(order: Order, status: Order["status"]) {
-    const { error } = await supabase
-      .from("orders")
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq("id", order.id);
-    if (error) toast.error(error.message);
-    else {
-      toast.success(t("Estado da encomenda actualizado."));
+    setBusy(true);
+    try {
+      if (status === "completed" && !isAdmin) {
+        const result = await completeOrderServer({ data: { orderId: order.id } });
+        if (result.mode === "client") {
+          const { error } = await supabase
+            .from("orders")
+            .update({ status: "completed", updated_at: new Date().toISOString() })
+            .eq("id", order.id);
+          if (error) throw error;
+        }
+      } else {
+        const { error } = await supabase
+          .from("orders")
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq("id", order.id);
+        if (error) throw error;
+      }
+      setOrders((current) =>
+        current.map((entry) => (entry.id === order.id ? { ...entry, status } : entry)),
+      );
+      toast.success(
+        status === "completed"
+          ? "Encomenda marcada como concluída."
+          : t("Estado da encomenda actualizado."),
+      );
       await loadData();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : error &&
+              typeof error === "object" &&
+              "message" in error &&
+              typeof (error as { message: unknown }).message === "string"
+            ? (error as { message: string }).message
+            : "Não foi possível actualizar o estado da encomenda.";
+      toast.error(message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -4800,7 +4822,7 @@ function Workspace() {
                           {t(
                             isAdmin
                               ? "Consulte todas as encomendas do sistema."
-                              : "Consulte as suas encomendas anteriores.",
+                              : "Exporte as encomendas em Excel, lance no sistema de emissão de guias (Primavera) e marque como concluídas.",
                           )}
                         </p>
                       </div>
@@ -4859,7 +4881,7 @@ function Workspace() {
                                 <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
                                   {t(order.status === "completed" ? "Concluída" : order.status === "submitted" ? "Em andamento" : order.status === "cancelled" ? "Cancelada" : order.status)}
                                 </span>
-                                {isAdmin && order.status === "submitted" && (
+                                {!isAdmin && order.status === "submitted" && (
                                   <button className="app-button" disabled={busy}
                                     onClick={() => void updateOrderStatus(order, "completed")}>
                                     {t("Marcar como concluída")}

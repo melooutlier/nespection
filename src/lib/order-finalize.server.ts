@@ -164,7 +164,7 @@ export async function submitOrderOnServer(
 
     const { error: finalizeStatusError } = await supabaseAdmin
       .from("orders")
-      .update({ status: visitId ? "completed" : "submitted" })
+      .update({ status: "submitted" })
       .eq("id", order.id);
 
     if (finalizeStatusError) throw finalizeStatusError;
@@ -193,4 +193,57 @@ export async function submitOrderOnServer(
     }
     throw new Error("Não foi possível finalizar a encomenda.");
   }
+}
+
+export type CompleteOrderResult =
+  | { mode: "client" }
+  | { mode: "server"; orderId: string };
+
+export async function completeOrderOnServer(
+  userId: string,
+  orderId: string,
+): Promise<CompleteOrderResult> {
+  if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_SERVICE_ROLE_KEY"]) {
+    return { mode: "client" };
+  }
+
+  const { data: roleRows, error: roleError } = await supabaseAdmin
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId)
+    .in("role", ["staff", "admin"]);
+
+  if (roleError || !roleRows?.length) {
+    throw new Error("Sem permissão para actualizar encomendas.");
+  }
+
+  const isAdmin = roleRows.some((row) => row.role === "admin");
+  if (isAdmin) {
+    throw new Error("Apenas o utilizador pode marcar a encomenda como lançada.");
+  }
+
+  const { data: order, error: orderError } = await supabaseAdmin
+    .from("orders")
+    .select("id, created_by, status")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  if (orderError) throw orderError;
+  if (!order) {
+    throw new Error("Encomenda não encontrada.");
+  }
+  if (order.created_by !== userId) {
+    throw new Error("Só pode concluir as suas próprias encomendas.");
+  }
+  if (order.status !== "submitted") {
+    throw new Error("Apenas encomendas em andamento podem ser marcadas como concluídas.");
+  }
+
+  const { error: updateError } = await supabaseAdmin
+    .from("orders")
+    .update({ status: "completed", updated_at: new Date().toISOString() })
+    .eq("id", orderId);
+
+  if (updateError) throw updateError;
+  return { mode: "server", orderId };
 }
