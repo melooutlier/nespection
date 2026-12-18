@@ -32,22 +32,8 @@ describe("Order workflow", () => {
     expect(orderDay("2026-12-12T22:30:00Z")).toBe("2026-12-13");
   });
 
-  it("exports complete order, client, zone, product, and total information", () => {
+  it("exports strictly Artigo, Descrição, Qtd., Un., Pr. Unitario, Valor columns", () => {
     const rows = buildOrderExportRows({
-      order: {
-        id: "ord-1",
-        created_at: "2026-12-18T08:30:00Z",
-        status: "completed",
-        notes: "Entregar pela manhã",
-      },
-      company: {
-        name: "Supermercado Central Lda",
-        short_name: "Central",
-        address: "Av. 24 de Julho, 120",
-        reference: "Ao lado da farmácia",
-      },
-      zone: { area: "Maputo Cidade", name: "Polana" },
-      createdByName: "joao.silva",
       items: [
         {
           product_id: "prod-1",
@@ -57,33 +43,13 @@ describe("Order workflow", () => {
           quantity: 3,
         },
       ],
-      products: [{ id: "prod-1", brand_id: "br-1", category_id: "cat-1", price: 450 }],
-      brands: [{ id: "br-1", name: "Roma" }],
-      categories: [{ id: "cat-1", name: "Bolachas" }],
+      products: [{ id: "prod-1", price: 450 }],
     });
 
-    expect(rows).toContainEqual(["Cliente", "Supermercado Central Lda"]);
-    expect(rows).toContainEqual(["Zona", "Maputo Cidade"]);
-    expect(rows).toContainEqual(["Subzona", "Polana"]);
-    expect(rows).toContainEqual(["Responsável", "joao.silva"]);
-    expect(rows).toContainEqual(["Anotações", "Entregar pela manhã"]);
-    expect(rows).toContainEqual([
-      "Artigo",
-      "Descrição",
-      "Qtd.",
-      "Un.",
-      "Pr. Unitario",
-      "Valor",
+    expect(rows).toEqual([
+      ["Artigo", "Descrição", "Qtd.", "Un.", "Pr. Unitario", "Valor"],
+      ["ART-001", "Bolacha Roma 200g", 3, "CX", 450, 1350],
     ]);
-    expect(rows).toContainEqual([
-      "ART-001",
-      "Bolacha Roma 200g",
-      3,
-      "CX",
-      450,
-      1350,
-    ]);
-    expect(rows).toContainEqual(["TOTAL", "1 produto(s)", 3, "", "", 1350]);
 
     const blob = buildXlsx(rows);
     expect(blob.size).toBeGreaterThan(0);

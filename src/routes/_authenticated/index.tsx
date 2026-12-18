@@ -649,25 +649,8 @@ function Workspace() {
 
   async function exportOrder(order: Order) {
     const company = companies.find((entry) => entry.id === order.company_id);
-    const zone = company?.zone_id ? zones.find((entry) => entry.id === company.zone_id) : undefined;
-    const visit = order.route_visit_id
-      ? routeVisits.find((entry) => entry.id === order.route_visit_id)
-      : undefined;
-    const createdByName =
-      users.find((entry) => entry.id === order.created_by)?.username ??
-      (order.created_by === userId ? username : order.created_by);
     const items = orderItems.filter((item) => item.order_id === order.id);
-    const rows = buildOrderExportRows({
-      order,
-      company,
-      zone,
-      createdByName,
-      visitNotes: visit?.notes ?? null,
-      items,
-      products,
-      brands,
-      categories,
-    });
+    const rows = buildOrderExportRows({ items, products });
     const blob = buildXlsx(rows);
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");

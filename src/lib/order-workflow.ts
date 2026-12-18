@@ -21,26 +21,6 @@ export function filterOrders<T extends { created_at: string; company_id: string;
 }
 
 export interface OrderExportInput {
-  order: {
-    id: string;
-    created_at: string;
-    status: string;
-    notes?: string | null;
-    route_visit_id?: string | null;
-  };
-  company?: {
-    name: string;
-    short_name?: string | null;
-    address?: string | null;
-    reference?: string | null;
-    zone_id?: string | null;
-  } | undefined;
-  zone?: {
-    area: string;
-    name: string;
-  } | undefined;
-  createdByName: string;
-  visitNotes?: string | null;
   items: Array<{
     product_id?: string | null;
     product_code: string;
@@ -50,38 +30,12 @@ export interface OrderExportInput {
   }>;
   products: Array<{
     id: string;
-    brand_id?: string | null;
-    category_id?: string | null;
     price?: number | null;
   }>;
-  brands: Array<{ id: string; name: string }>;
-  categories: Array<{ id: string; name: string }>;
-}
-
-function orderStatusLabel(status: string): string {
-  switch (status) {
-    case "completed":
-      return "Concluída";
-    case "submitted":
-      return "Em andamento";
-    case "cancelled":
-      return "Cancelada";
-    case "draft":
-      return "Rascunho";
-    default:
-      return status;
-  }
 }
 
 export function buildOrderExportRows(input: OrderExportInput): (string | number)[][] {
-  const { order, company, zone, createdByName, visitNotes, items, products } = input;
-  const formattedDate = new Date(order.created_at).toLocaleString("pt-MZ", {
-    timeZone: "Africa/Maputo",
-  });
-  const notes = (order.notes ?? "").trim() || (visitNotes ?? "").trim() || "—";
-
-  let totalQuantity = 0;
-  let totalAmount = 0;
+  const { items, products } = input;
 
   const itemRows: (string | number)[][] = items.map((item) => {
     const product = item.product_id
@@ -90,8 +44,6 @@ export function buildOrderExportRows(input: OrderExportInput): (string | number)
     const qty = Number(item.quantity.toFixed(2));
     const unitPrice = Number(Number(product?.price ?? 0).toFixed(2));
     const valor = Number((unitPrice * item.quantity).toFixed(2));
-    totalQuantity += qty;
-    totalAmount += valor;
 
     return [
       item.product_code,
@@ -104,29 +56,8 @@ export function buildOrderExportRows(input: OrderExportInput): (string | number)
   });
 
   return [
-    ["Relatório de Encomenda"],
-    ["Código da Encomenda", order.id],
-    ["Data / Hora", formattedDate],
-    ["Estado", orderStatusLabel(order.status)],
-    ["Responsável", createdByName || "—"],
-    ["Cliente", company?.name || "Cliente"],
-    ["Nome curto", company?.short_name || "—"],
-    ["Endereço", company?.address || "—"],
-    ["Referência", company?.reference || "—"],
-    ["Zona", zone?.area || "—"],
-    ["Subzona", zone?.name || "—"],
-    ["Anotações", notes],
-    [],
     ["Artigo", "Descrição", "Qtd.", "Un.", "Pr. Unitario", "Valor"],
     ...itemRows,
-    [
-      "TOTAL",
-      `${items.length} produto(s)`,
-      Number(totalQuantity.toFixed(2)),
-      "",
-      "",
-      Number(totalAmount.toFixed(2)),
-    ],
   ];
 }
 
