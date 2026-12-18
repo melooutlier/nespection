@@ -20,6 +20,8 @@ import {
   ClipboardList,
   Languages,
   LayoutDashboard,
+  LayoutGrid,
+  List,
   Package,
   Route as RouteIcon,
   ShoppingCart,
@@ -34,6 +36,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { canStartOrder, filterOrders, orderDay } from "@/lib/order-workflow";
 import { RestoreProductImagesButton } from "@/components/restore-product-images-button";
+import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -249,6 +252,8 @@ function Workspace() {
     "Conta actualizada.": "Account updated.",
     "Conta criada.": "Account created.",
     produtos: "products",
+    "Todas as categorias": "All categories",
+    "Categoria:": "Category:",
     "Ordenar por:": "Sort by:",
     Nome: "Name",
     Código: "Code",
@@ -381,6 +386,10 @@ function Workspace() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const productFormRef = useRef<HTMLFormElement | null>(null);
   const [catalogNameFilter, setCatalogNameFilter] = useState("");
+  const [adminBrandFilter, setAdminBrandFilter] = useState("all");
+  const [adminCategoryFilter, setAdminCategoryFilter] = useState("all");
+  const [adminProductSort, setAdminProductSort] = useState<"name" | "code">("name");
+  const [adminProductView, setAdminProductView] = useState<"grid" | "list">("list");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newUserAdmin, setNewUserAdmin] = useState(false);
@@ -479,18 +488,39 @@ function Workspace() {
     () =>
       products.filter((product) => {
         const term = search.trim().toLocaleLowerCase("pt-MZ");
+        const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
         return (
           product.active &&
           (!term ||
-            `${product.code} ${product.name} ${product.description ?? ""}`
+            `${product.code} ${product.name} ${product.description ?? ""} ${brandName}`
               .toLocaleLowerCase("pt-MZ")
               .includes(term)) &&
           (brandFilter === "all" || product.brand_id === brandFilter) &&
           (categoryFilter === "all" || product.category_id === categoryFilter)
         );
       }),
-    [products, search, brandFilter, categoryFilter],
+    [products, brands, search, brandFilter, categoryFilter],
   );
+  const filteredAdminProducts = useMemo(() => {
+    const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
+    return products
+      .filter((product) => {
+        const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
+        return (
+          (!term ||
+            `${product.code} ${product.name} ${product.description ?? ""} ${brandName}`
+              .toLocaleLowerCase("pt-MZ")
+              .includes(term)) &&
+          (adminBrandFilter === "all" || product.brand_id === adminBrandFilter) &&
+          (adminCategoryFilter === "all" || product.category_id === adminCategoryFilter)
+        );
+      })
+      .sort((a, b) =>
+        adminProductSort === "code"
+          ? a.code.localeCompare(b.code, "pt")
+          : a.name.localeCompare(b.name, "pt"),
+      );
+  }, [products, brands, catalogNameFilter, adminBrandFilter, adminCategoryFilter, adminProductSort]);
 
   function addToCart(product: Product) {
     if (!companyId && !pendingOrderCompanyName.trim()) {
@@ -944,6 +974,7 @@ function Workspace() {
         if (error) toast.error(error.message);
         else {
           if (brandFilter === brand.id) setBrandFilter("all");
+          if (adminBrandFilter === brand.id) setAdminBrandFilter("all");
           if (productForm.brand_id === brand.id)
             setProductForm((current) => ({ ...current, brand_id: "" }));
           toast.success(t("Marca removida."));
@@ -961,6 +992,7 @@ function Workspace() {
         if (error) toast.error(error.message);
         else {
           if (categoryFilter === category.id) setCategoryFilter("all");
+          if (adminCategoryFilter === category.id) setAdminCategoryFilter("all");
           if (productForm.category_id === category.id)
             setProductForm((current) => ({ ...current, category_id: "" }));
           toast.success(t("Categoria removida."));
@@ -1258,15 +1290,25 @@ function Workspace() {
             />
           )}
           <aside
-            className={`${sidebarOpen ? "flex" : "hidden"} fixed top-0 z-40 h-dvh w-[220px] shrink-0 flex-col bg-app-nav text-app-nav-foreground md:sticky`}
+            className={`${sidebarOpen ? "flex" : "hidden"} fixed top-0 z-40 h-dvh w-[232px] shrink-0 flex-col bg-app-nav text-app-nav-foreground shadow-xl md:sticky md:shadow-none`}
           >
-            <div className="flex h-[72px] shrink-0 items-center gap-2.5 px-5">
-              <div className="grid size-8 shrink-0 place-items-center rounded-md bg-linear-to-b from-app-lime to-app-accent shadow-sm">
-                <Check className="size-6" strokeWidth={3} />
+            <div className="flex h-[68px] shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-4">
+              <div className="flex items-center gap-2.5">
+                <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-linear-to-b from-app-lime to-app-accent shadow-sm">
+                  <Check className="size-5" strokeWidth={3} />
+                </div>
+                <span className="text-base font-extrabold tracking-tight">NESPECTION</span>
               </div>
-              <span className="text-base font-extrabold tracking-tight">NESPECTION</span>
+              <button
+                type="button"
+                aria-label="Fechar menu"
+                onClick={() => setSidebarOpen(false)}
+                className="grid size-8 place-items-center rounded-lg text-app-nav-foreground/80 transition hover:bg-app-nav-hover md:hidden"
+              >
+                <X className="size-4" />
+              </button>
             </div>
-            <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-2 py-3">
+            <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
               {nav.map((item) => {
                 const Icon = item.icon;
                 if (item.id === "catalog")
@@ -1275,10 +1317,11 @@ function Workspace() {
                       <button
                         onClick={() => setCatalogExpanded((value) => !value)}
                         aria-expanded={catalogExpanded}
-                        className={`flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-[13px] font-medium ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20" : "hover:bg-app-nav-hover"}`}
+                        className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20" : "hover:bg-app-nav-hover"}`}
                       >
                         <Icon className="size-[18px] shrink-0" />
                         <span className="flex-1">{t("Catálogo")}</span>
+                        <ChevronDown className={`size-4 shrink-0 transition-transform ${catalogExpanded ? "rotate-180" : ""}`} />
                       </button>
                       {catalogExpanded && (
                         <div className="space-y-1 py-1">
@@ -1290,7 +1333,7 @@ function Workspace() {
                             <button
                               key={child.id}
                               onClick={() => navigatePage(child.id)}
-                              className={`min-h-10 w-full rounded-md pl-12 pr-3 text-left text-[13px] ${page === child.id ? "bg-app-accent/30 font-semibold" : "hover:bg-app-nav-hover"}`}
+                              className={`min-h-10 w-full rounded-lg pl-11 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/30 font-semibold" : "hover:bg-app-nav-hover"}`}
                             >
                               {t(child.label)}
                             </button>
@@ -1303,7 +1346,7 @@ function Workspace() {
                   <button
                     key={item.id}
                     onClick={() => navigatePage(item.id)}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "companies") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground" : "hover:bg-app-nav-hover"}`}
+                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "companies") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
                   >
                     <Icon className="size-[18px] shrink-0" />
                     <span className="min-w-0 leading-4">{t(item.label)}</span>
@@ -1313,15 +1356,15 @@ function Workspace() {
             </nav>
           </aside>
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-30 flex h-[54px] items-center justify-between border-b border-app-border bg-card/95 px-6 backdrop-blur">
+            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6">
               <button
                 aria-label="Alternar menu"
                 onClick={() => setSidebarOpen((value) => !value)}
-                className="grid size-8 place-items-center rounded-md text-app-text hover:bg-muted"
+                className="grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
               >
                 <Menu className="size-[18px]" />
               </button>
-              <div className="relative flex items-center gap-5">
+              <div className="relative flex items-center gap-3 sm:gap-5">
                 <button
                   aria-label="Notificações"
                   aria-expanded={notificationsOpen}
@@ -1329,9 +1372,14 @@ function Workspace() {
                     setNotificationsOpen((value) => !value);
                     setProfileOpen(false);
                   }}
-                  className="grid size-7 place-items-center text-app-text"
+                  className="relative grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
                 >
                   <Bell className="size-[17px]" />
+                  {pendingVisits.length > 0 && (
+                    <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-app-accent px-1 text-[10px] font-bold leading-4 text-primary-foreground tabular-nums">
+                      {pendingVisits.length}
+                    </span>
+                  )}
                 </button>
                 <button
                   onClick={() => {
@@ -1340,16 +1388,16 @@ function Workspace() {
                   }}
                   aria-label="Menu da conta"
                   aria-expanded={profileOpen}
-                  className="flex items-center gap-2 text-xs font-semibold"
+                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold transition hover:bg-muted"
                 >
-                  <span className="grid size-6 place-items-center rounded-full bg-app-text text-card">
+                  <span className="grid size-7 place-items-center rounded-full bg-app-text text-card">
                     <UserRound className="size-4" />
                   </span>
-                  <span className="max-w-32 truncate">{username}</span>
+                  <span className="max-w-28 truncate sm:max-w-36">{username}</span>
                   <ChevronDown className="size-3.5" />
                 </button>
                 {profileOpen && (
-                  <div className="app-card absolute right-0 top-10 z-50 w-56 p-3">
+                  <div className="app-card absolute right-0 top-11 z-50 w-56 p-3 shadow-lg">
                     <p className="mb-3 truncate text-sm font-semibold">{username}</p>
                     <label className="flex items-center justify-between text-xs text-app-muted">
                       Idioma
@@ -1357,7 +1405,7 @@ function Workspace() {
                         aria-label="Language"
                         value={language}
                         onChange={(e) => setLanguage(e.target.value as "pt" | "en")}
-                        className="rounded border border-app-border bg-card p-1"
+                        className="rounded-md border border-app-border bg-card px-2 py-1 text-xs text-app-text"
                       >
                         <option value="pt">Português</option>
                         <option value="en">English</option>
@@ -1365,7 +1413,7 @@ function Workspace() {
                     </label>
                     <button
                       onClick={signOut}
-                      className="mt-3 flex w-full items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-muted"
+                      className="mt-3 flex w-full items-center gap-2 rounded-md p-2 text-left text-sm transition hover:bg-muted"
                     >
                       <LogOut className="size-4" />
                       {t("Sair")}
@@ -1373,7 +1421,7 @@ function Workspace() {
                   </div>
                 )}
                 {notificationsOpen && (
-                  <div className="app-card absolute right-0 top-10 z-50 w-72 p-4">
+                  <div className="app-card absolute right-0 top-11 z-50 w-72 p-4 shadow-lg">
                     <h3 className="font-semibold">Visitas pendentes</h3>
                     <p className="mt-2 text-sm text-app-muted">
                       {pendingVisits.length
@@ -1393,13 +1441,13 @@ function Workspace() {
                 )}
               </div>
             </header>
-            <div className="mx-auto max-w-[1600px] px-5 py-5 sm:px-7">
+            <div className="mx-auto max-w-[1600px] px-3 py-4 sm:px-6 sm:py-6">
               <section className="min-w-0">
                 {page === "home" && (
-                  <div className="space-y-3 sm:space-y-6">
+                  <div className="space-y-4 sm:space-y-6">
                     <div>
-                      <h2 className="text-lg font-bold sm:text-2xl">
-                        {t("Bem-vindo ao NESPECTION")}, {username} 👋
+                      <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                        {t("Bem-vindo ao NESPECTION")}, {username}
                       </h2>
                       <p className="mt-1 text-xs text-app-muted sm:text-sm">
                         {t("Controle encomendas, rotas, produtos e clientes num único lugar.")}
@@ -1790,73 +1838,105 @@ function Workspace() {
                     )}
                     {companyId ? (
                     <>
-                    <div className="space-y-3">
+                    <div className="app-card space-y-3 p-3 sm:p-4">
                       <div className="relative">
-                        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-app-muted">
-                          ⌕
-                        </span>
+                        <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
                         <input
-                          className="w-full rounded-xl border-0 bg-app-shell py-3 pl-11 pr-4 outline-none ring-1 ring-app-border focus:ring-2 focus:ring-app-accent"
+                          type="search"
+                          aria-label={t("Pesquisar produto (nome, código ou referência)")}
+                          className="app-input rounded-xl bg-app-shell/60 py-2.5 pl-10 pr-10"
                           placeholder={t("Pesquisar produto (nome, código ou referência)")}
                           value={search}
                           onChange={(e) => setSearch(e.target.value)}
                         />
+                        {search && (
+                          <button
+                            type="button"
+                            aria-label="Limpar pesquisa"
+                            onClick={() => setSearch("")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-app-muted transition hover:bg-muted hover:text-app-text"
+                          >
+                            <X className="size-4" />
+                          </button>
+                        )}
                       </div>
-                      <div className="mt-3 flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
-                        <button
-                          onClick={() => setBrandFilter("all")}
-                          className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold ${brandFilter === "all" ? "bg-app-accent text-primary-foreground" : "bg-muted text-app-text hover:bg-muted"}`}
-                        >
-                          {t("Todos")}
-                        </button>
-                        {brands
-                          .filter((brand) =>
+                      <HorizontalBrandStrip
+                        brands={brands.filter(
+                          (brand) =>
+                            brandFilter === brand.id ||
                             products.some(
                               (product) => product.active && product.brand_id === brand.id,
                             ),
-                          )
-                          .map((brand) => (
-                            <button
-                              key={brand.id}
-                              onClick={() => setBrandFilter(brand.id)}
-                              className={`shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold ${brandFilter === brand.id ? "bg-app-accent text-primary-foreground" : "bg-muted text-app-text hover:bg-muted"}`}
-                            >
-                              {brand.name}
-                            </button>
-                          ))}
-                      </div>
+                        )}
+                        selectedBrandId={brandFilter}
+                        onSelect={setBrandFilter}
+                        allLabel={t("Todos")}
+                        ariaLabel="Filtrar catálogo por marca"
+                      />
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <p className="text-xs text-app-muted">
-                        <strong className="text-app-text">{filteredProducts.length}</strong>
+                        <strong className="font-semibold tabular-nums text-app-text">
+                          {filteredProducts.length}
+                        </strong>{" "}
                         {t("produtos")}
                       </p>
-                      <div className="flex items-center gap-2">
-                        <label className="text-sm text-app-muted">{t("Ordenar por:")}</label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="text-xs font-medium text-app-muted sm:text-sm">
+                          {t("Categoria:")}
+                        </label>
                         <select
-                          className="rounded-lg border bg-card px-3 py-2 text-sm"
+                          aria-label="Filtrar por categoria"
+                          className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                          value={categoryFilter}
+                          onChange={(e) => setCategoryFilter(e.target.value)}
+                        >
+                          <option value="all">{t("Todas as categorias")}</option>
+                          {categories
+                            .filter(
+                              (category) =>
+                                categoryFilter === category.id ||
+                                products.some(
+                                  (product) =>
+                                    product.active && product.category_id === category.id,
+                                ),
+                            )
+                            .map((category) => (
+                              <option key={category.id} value={category.id}>
+                                {category.name}
+                              </option>
+                            ))}
+                        </select>
+                        <label className="text-xs font-medium text-app-muted sm:text-sm">
+                          {t("Ordenar por:")}
+                        </label>
+                        <select
+                          aria-label={t("Ordenar por:")}
+                          className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
                           value={productSort}
                           onChange={(e) => setProductSort(e.target.value)}
                         >
                           <option value="name">{t("Nome")}</option>
                           <option value="code">{t("Código")}</option>
                         </select>
-                        <div className="flex rounded-lg border bg-card p-1">
+                        <div className="flex rounded-lg border border-app-border bg-card p-1">
                           <button
+                            type="button"
                             aria-label={t("Vista em grelha")}
                             title={t("Grelha")}
                             onClick={() => setCatalogView("grid")}
-                            className={`rounded-md px-3 py-1.5 ${catalogView === "grid" ? "bg-app-accent/15 text-success" : "text-app-muted"}`}
+                            className={`rounded-md p-1.5 transition ${catalogView === "grid" ? "bg-app-accent/15 text-success" : "text-app-muted hover:text-app-text"}`}
                           >
-                            ▦
+                            <LayoutGrid className="size-4" />
                           </button>
                           <button
+                            type="button"
                             aria-label={t("Vista em lista")}
                             title={t("Lista")}
                             onClick={() => setCatalogView("list")}
-                            className={`rounded-md px-3 py-1.5 ${catalogView === "list" ? "bg-app-accent/15 text-success" : "text-app-muted"}`}
+                            className={`rounded-md p-1.5 transition ${catalogView === "list" ? "bg-app-accent/15 text-success" : "text-app-muted hover:text-app-text"}`}
                           >
-                            ☰
+                            <List className="size-4" />
                           </button>
                         </div>
                       </div>
@@ -1864,7 +1944,7 @@ function Workspace() {
                     <div
                       className={
                         catalogView === "grid"
-                          ? "grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+                          ? "grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
                           : "space-y-2"
                       }
                     >
@@ -1879,18 +1959,18 @@ function Workspace() {
                           return (
                             <article
                               key={product.id}
-                              className={`relative overflow-hidden rounded-lg border bg-card text-card-foreground transition hover:border-primary hover:shadow-sm ${selected ? "border-primary ring-1 ring-primary/20" : ""} ${catalogView === "list" ? "flex items-center gap-2 p-2" : ""}`}
+                              className={`relative overflow-hidden rounded-xl border border-app-border bg-card text-card-foreground shadow-xs transition hover:border-app-accent/70 hover:shadow-sm ${selected ? "border-app-accent ring-1 ring-app-accent/25" : ""} ${catalogView === "list" ? "flex items-center gap-3 p-2.5" : ""}`}
                             >
                               {selected && (
-                                <span className="absolute right-2 top-2 z-10 grid size-5 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-                                  ✓
+                                <span className="absolute right-2 top-2 z-10 grid size-5 place-items-center rounded-full bg-app-accent text-primary-foreground shadow-xs">
+                                  <Check className="size-3.5" strokeWidth={2.75} />
                                 </span>
                               )}
                               <div
                                 className={
                                   catalogView === "grid"
-                                    ? "flex h-36 items-center justify-center overflow-hidden product-photo p-1 sm:h-48"
-                                    : "flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-md product-photo p-1"
+                                    ? "product-photo flex h-36 items-center justify-center overflow-hidden p-2 sm:h-44"
+                                    : "product-photo flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-app-border/60 p-1.5"
                                 }
                               >
                                 {product.image_url ? (
@@ -1903,17 +1983,17 @@ function Workspace() {
                                     className="block h-full w-full object-contain"
                                   />
                                 ) : (
-                                  <span className="text-2xl">📦</span>
+                                  <Package className="size-8 text-app-border" />
                                 )}
                               </div>
                               <div
                                 className={
                                   catalogView === "grid"
-                                    ? "min-w-0 space-y-1 p-2"
+                                    ? "min-w-0 space-y-1 border-t border-app-border/60 p-2.5"
                                     : "min-w-0 flex-1 space-y-1"
                                 }
                               >
-                                <p className="truncate text-[10px] font-semibold uppercase text-primary">
+                                <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-primary">
                                   Cód.: {product.code}
                                 </p>
                                 <h3
@@ -1927,7 +2007,7 @@ function Workspace() {
                                     "Sem marca"}{" "}
                                   · {product.unit}
                                 </p>
-                                <p className="text-xs font-bold text-success">
+                                <p className="text-xs font-bold tabular-nums text-success">
                                   {Number(product.price ?? 0).toLocaleString("pt-MZ", {
                                     style: "currency",
                                     currency: "MZN",
@@ -1936,8 +2016,8 @@ function Workspace() {
                                 <div
                                   className={
                                     catalogView === "grid"
-                                      ? "mt-1 flex items-center justify-between gap-1 rounded-md border bg-muted p-0.5"
-                                      : "mt-1 flex w-fit items-center gap-2 rounded-md border bg-muted p-0.5"
+                                      ? "mt-1.5 flex items-center justify-between gap-1 rounded-lg border border-app-border bg-muted/70 p-0.5"
+                                      : "mt-1.5 flex w-fit items-center gap-2 rounded-lg border border-app-border bg-muted/70 p-0.5"
                                   }
                                 >
                                   <Button
@@ -1960,11 +2040,11 @@ function Workspace() {
                                           .filter((item) => item.quantity > 0),
                                       )
                                     }
-                                    className="size-6 shrink-0 rounded-sm p-0 text-base disabled:opacity-30"
+                                    className="size-7 shrink-0 rounded-md p-0 text-base disabled:opacity-30"
                                   >
                                     −
                                   </Button>
-                                  <span className="min-w-4 text-center text-xs font-semibold tabular-nums">
+                                  <span className="min-w-5 text-center text-xs font-semibold tabular-nums">
                                     {selected?.quantity ?? 0}
                                   </span>
                                   <Button
@@ -1973,7 +2053,7 @@ function Workspace() {
                                     aria-label={`Adicionar ${product.name}`}
                                     disabled={!canStartOrder(companyId, companies)}
                                     onClick={() => addToCart(product)}
-                                    className="size-6 shrink-0 rounded-sm p-0 text-base"
+                                    className="size-7 shrink-0 rounded-md p-0 text-base"
                                   >
                                     +
                                   </Button>
@@ -1994,22 +2074,22 @@ function Workspace() {
                     )}
                     {cartOpen && (
                       <div
-                        className="fixed inset-0 z-50 flex justify-end bg-foreground/45"
+                        className="fixed inset-0 z-50 flex justify-end bg-foreground/45 backdrop-blur-[1px]"
                         onClick={() => setCartOpen(false)}
                       >
                         <section
                           role="dialog"
                           aria-modal="true"
                           aria-labelledby="cart-title"
-                          className="h-dvh w-full max-w-[370px] overflow-y-auto bg-card p-5 shadow-2xl"
+                          className="h-dvh w-full max-w-[380px] overflow-y-auto bg-card p-5 shadow-2xl"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="flex items-center justify-between gap-3 border-b pb-4">
+                          <div className="flex items-center justify-between gap-3 border-b border-app-border pb-4">
                             <div>
                               <h3 id="cart-title" className="text-xl font-bold">
                                 Seu Carrinho
                               </h3>
-                              <p className="text-sm text-app-muted">
+                              <p className="text-sm text-app-muted tabular-nums">
                                 {cart.length} produtos ·{" "}
                                 {cart.reduce((sum, item) => sum + item.quantity, 0)} unidades
                               </p>
@@ -2017,15 +2097,15 @@ function Workspace() {
                             <button
                               aria-label={t("Fechar carrinho")}
                               onClick={() => setCartOpen(false)}
-                              className="grid size-9 place-items-center rounded-full bg-muted text-xl"
+                              className="grid size-9 place-items-center rounded-full bg-muted text-app-text transition hover:bg-muted/80"
                             >
-                              ×
+                              <X className="size-4" />
                             </button>
                           </div>
-                          <div className="divide-y">
+                          <div className="divide-y divide-app-border">
                             {cart.map(({ product, quantity }) => (
                               <div key={product.id} className="flex items-center gap-3 py-4">
-                                <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl product-photo p-1">
+                                <div className="product-photo flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-app-border/60 p-1">
                                   {product.image_url ? (
                                     <img
                                       loading="lazy"
@@ -2036,7 +2116,7 @@ function Workspace() {
                                       className="block h-full w-full object-contain"
                                     />
                                   ) : (
-                                    <span className="text-2xl">📦</span>
+                                    <Package className="size-7 text-app-border" />
                                   )}
                                 </div>
                                 <div className="min-w-0 flex-1">
@@ -2156,7 +2236,7 @@ function Workspace() {
 
                 {page === "routes" && (
                   <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold">Rotas e Zonas</h2>
                         <p className="text-sm text-app-muted">Organize as rotas por zonas</p>
@@ -2181,7 +2261,7 @@ function Workspace() {
                             <button
                               key={area}
                               onClick={() => setSelectedArea(area)}
-                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
+                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm transition ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
                             >
                               <span
                                 className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
@@ -2225,12 +2305,12 @@ function Workspace() {
                         </div>
                       </section>
                     </div>
-                    <div className="rounded-2xl border bg-card p-4">
-                      <label className="text-sm font-semibold">
-                        {t("Data da rota")}
+                    <div className="app-card p-4">
+                      <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
+                        <span>{t("Data da rota")}</span>
                         <input
                           type="date"
-                          className="ml-3 rounded-lg border px-3 py-2 font-normal"
+                          className="rounded-lg border border-app-border bg-card px-3 py-2 text-sm font-normal outline-none focus:border-app-accent"
                           value={routeDate}
                           onChange={(e) => setRouteDate(e.target.value)}
                         />
@@ -2390,8 +2470,9 @@ function Workspace() {
                                     </p>
                                   </div>
                                   {visit.status === "completed" ? (
-                                    <span className="rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
-                                      ✓ Encomenda concluída
+                                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
+                                      <Check className="size-4" />
+                                      Encomenda concluída
                                     </span>
                                   ) : (
                                     <button
@@ -2460,13 +2541,14 @@ function Workspace() {
                             </h3>
                             <button
                               type="button"
+                              aria-label="Fechar"
                               onClick={() => {
                                 setShowProductForm(false);
                                 cancelProductEdit();
                               }}
-                              className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted"
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
                             >
-                              ✕
+                              <X className="size-4" />
                             </button>
                           </div>
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -2621,82 +2703,325 @@ function Workspace() {
                         </form>
                       </div>
                     )}
-                    <div className="space-y-3">
-                      <div className="relative">
-                        <Search className="pointer-events-none absolute left-3 top-3 size-4 text-app-muted" />
-                        <input
-                          aria-label="Pesquisar produtos"
-                          placeholder="Pesquisar por nome, código ou marca..."
-                          value={catalogNameFilter}
-                          onChange={(e) => setCatalogNameFilter(e.target.value)}
-                          className="app-input pl-10"
+                    <div className="space-y-4">
+                      <div className="app-card space-y-3 p-3 sm:p-4">
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
+                          <input
+                            type="search"
+                            aria-label="Pesquisar produtos"
+                            placeholder={t("Pesquisar produto (nome, código ou referência)")}
+                            value={catalogNameFilter}
+                            onChange={(e) => setCatalogNameFilter(e.target.value)}
+                            className="app-input rounded-xl bg-app-shell/60 py-2.5 pl-10 pr-10"
+                          />
+                          {catalogNameFilter && (
+                            <button
+                              type="button"
+                              aria-label="Limpar pesquisa"
+                              onClick={() => setCatalogNameFilter("")}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-app-muted transition hover:bg-muted hover:text-app-text"
+                            >
+                              <X className="size-4" />
+                            </button>
+                          )}
+                        </div>
+                        <HorizontalBrandStrip
+                          brands={brands.filter(
+                            (brand) =>
+                              adminBrandFilter === brand.id ||
+                              products.some((product) => product.brand_id === brand.id),
+                          )}
+                          selectedBrandId={adminBrandFilter}
+                          onSelect={setAdminBrandFilter}
+                          allLabel={t("Todos")}
+                          ariaLabel="Filtrar produtos por marca"
                         />
                       </div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-app-muted">
-                        <span>
-                          {
-                            products.filter((product) => {
-                              const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
-                              const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
-                              return !term || [product.name, product.code, brandName]
-                                .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
-                            }).length
-                          }{" "}
-                          produtos
-                        </span>
-                        <span className="text-[11px]">Pesquisa por nome, código ou marca</span>
-                      </div>
-                      <div className="overflow-hidden rounded-xl border border-app-border bg-card">
-                        <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
-                          <span>Produto</span><span>Marca</span><span>Categoria</span><span>Preço</span><span className="text-right">Acções</span>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-app-muted">
+                          <strong className="font-semibold tabular-nums text-app-text">
+                            {filteredAdminProducts.length}
+                          </strong>{" "}
+                          {t("produtos")}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-xs font-medium text-app-muted sm:text-sm">
+                            {t("Categoria:")}
+                          </label>
+                          <select
+                            aria-label="Filtrar produtos por categoria"
+                            className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                            value={adminCategoryFilter}
+                            onChange={(e) => setAdminCategoryFilter(e.target.value)}
+                          >
+                            <option value="all">{t("Todas as categorias")}</option>
+                            {categories
+                              .filter(
+                                (category) =>
+                                  adminCategoryFilter === category.id ||
+                                  products.some((product) => product.category_id === category.id),
+                              )
+                              .map((category) => (
+                                <option key={category.id} value={category.id}>
+                                  {category.name}
+                                </option>
+                              ))}
+                          </select>
+                          <label className="text-xs font-medium text-app-muted sm:text-sm">
+                            {t("Ordenar por:")}
+                          </label>
+                          <select
+                            aria-label={t("Ordenar por:")}
+                            className="rounded-lg border border-app-border bg-card px-2.5 py-2 text-xs font-medium text-app-text outline-none focus:border-app-accent sm:px-3 sm:text-sm"
+                            value={adminProductSort}
+                            onChange={(e) =>
+                              setAdminProductSort(e.target.value === "code" ? "code" : "name")
+                            }
+                          >
+                            <option value="name">{t("Nome")}</option>
+                            <option value="code">{t("Código")}</option>
+                          </select>
+                          <div className="flex rounded-lg border border-app-border bg-card p-1">
+                            <button
+                              type="button"
+                              aria-label={t("Vista em grelha")}
+                              title={t("Grelha")}
+                              onClick={() => setAdminProductView("grid")}
+                              className={`rounded-md p-1.5 transition ${adminProductView === "grid" ? "bg-app-accent/15 text-success" : "text-app-muted hover:text-app-text"}`}
+                            >
+                              <LayoutGrid className="size-4" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={t("Vista em lista")}
+                              title={t("Lista")}
+                              onClick={() => setAdminProductView("list")}
+                              className={`rounded-md p-1.5 transition ${adminProductView === "list" ? "bg-app-accent/15 text-success" : "text-app-muted hover:text-app-text"}`}
+                            >
+                              <List className="size-4" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="divide-y divide-app-border">
-                          {products
-                            .filter((product) => {
-                              const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
-                              const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
-                              return !term || [product.name, product.code, brandName]
-                                .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
-                            })
-                            .map((product) => (
-                              <article key={product.id} className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] lg:gap-3">
+                      </div>
+                      {adminProductView === "list" ? (
+                        <div className="overflow-hidden rounded-xl border border-app-border bg-card shadow-xs">
+                          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
+                            <span>Produto</span>
+                            <span>Marca</span>
+                            <span>Categoria</span>
+                            <span>Preço</span>
+                            <span className="text-right">Acções</span>
+                          </div>
+                          <div className="divide-y divide-app-border">
+                            {filteredAdminProducts.map((product) => (
+                              <article
+                                key={product.id}
+                                className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(105px,0.85fr)_minmax(0,1.5fr)] lg:gap-3"
+                              >
                                 <div className="flex min-w-0 items-center gap-3">
-                                  <div className="product-photo grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg p-1.5">
+                                  <div className="product-photo grid size-12 shrink-0 place-items-center overflow-hidden rounded-lg border border-app-border/60 p-1.5">
                                     {product.image_url ? (
-                                      <img loading="lazy" width={96} height={96} src={product.image_url} alt={product.name} className="h-full w-full object-contain"/>
-                                    ) : <Package className="size-6 text-app-border"/>}
+                                      <img
+                                        loading="lazy"
+                                        width={96}
+                                        height={96}
+                                        src={product.image_url}
+                                        alt={product.name}
+                                        className="h-full w-full object-contain"
+                                      />
+                                    ) : (
+                                      <Package className="size-6 text-app-border" />
+                                    )}
                                   </div>
                                   <div className="min-w-0">
-                                    <p className="truncate text-sm font-semibold text-app-text" title={product.name}>{product.name}</p>
-                                    <p className="truncate text-xs text-app-muted">Código: {product.code}</p>
-                                    <p className={`mt-0.5 text-[11px] font-medium ${product.active ? "text-success" : "text-app-muted"}`}>{product.active ? "Activo" : "Desactivado"}</p>
+                                    <p
+                                      className="truncate text-sm font-semibold text-app-text"
+                                      title={product.name}
+                                    >
+                                      {product.name}
+                                    </p>
+                                    <p className="truncate text-xs text-app-muted">
+                                      Código: {product.code}
+                                    </p>
+                                    <p
+                                      className={`mt-0.5 text-[11px] font-medium ${product.active ? "text-success" : "text-app-muted"}`}
+                                    >
+                                      {product.active ? "Activo" : "Desactivado"}
+                                    </p>
                                   </div>
                                 </div>
-                                <div className="min-w-0 lg:block"><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Marca: </span><span className="truncate text-xs text-app-text">{brands.find((brand) => brand.id === product.brand_id)?.name ?? "—"}</span></div>
-                                <div className="min-w-0 overflow-hidden lg:block"><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Categoria: </span><span className="block min-w-0 truncate text-xs text-app-text" title={categories.find((category) => category.id === product.category_id)?.name ?? "—"}>{categories.find((category) => category.id === product.category_id)?.name ?? "—"}</span></div>
-                                <div className="min-w-0 whitespace-nowrap"><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Preço: </span><span className="text-sm font-bold text-app-text">{Number(product.price ?? 0).toLocaleString("pt-MZ",{minimumFractionDigits:2,maximumFractionDigits:2})} MT</span></div>
+                                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-lg bg-app-shell/55 p-2.5 lg:contents lg:bg-transparent lg:p-0">
+                                  <div className="min-w-0 lg:block">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                      Marca:{" "}
+                                    </span>
+                                    <span className="truncate text-xs text-app-text">
+                                      {brands.find((brand) => brand.id === product.brand_id)
+                                        ?.name ?? "—"}
+                                    </span>
+                                  </div>
+                                  <div className="min-w-0 overflow-hidden lg:block">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                      Categoria:{" "}
+                                    </span>
+                                    <span
+                                      className="block min-w-0 truncate text-xs text-app-text"
+                                      title={
+                                        categories.find(
+                                          (category) => category.id === product.category_id,
+                                        )?.name ?? "—"
+                                      }
+                                    >
+                                      {categories.find(
+                                        (category) => category.id === product.category_id,
+                                      )?.name ?? "—"}
+                                    </span>
+                                  </div>
+                                  <div className="col-span-2 min-w-0 whitespace-nowrap lg:col-span-1">
+                                    <span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">
+                                      Preço:{" "}
+                                    </span>
+                                    <span className="text-sm font-bold tabular-nums text-app-text">
+                                      {Number(product.price ?? 0).toLocaleString("pt-MZ", {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })}{" "}
+                                      MT
+                                    </span>
+                                  </div>
+                                </div>
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-app-border pt-2 lg:justify-end lg:border-0 lg:pt-0">
-                                  <button aria-label={`Editar ${product.name}`} onClick={() => startProductEdit(product)} className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"><Pencil className="size-3.5 text-app-blue"/><span>Editar</span></button>
-                                  <button aria-label={`Eliminar ${product.name}`} onClick={() => void deleteProduct(product)} className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive"><Trash2 className="size-3.5 text-destructive"/><span>Eliminar</span></button>
-                                  <button aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`} onClick={() => void toggleProduct(product)} className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"><span>{product.active ? "Desactivar" : "Activar"}</span></button>
+                                  <button
+                                    aria-label={`Editar ${product.name}`}
+                                    onClick={() => startProductEdit(product)}
+                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
+                                  >
+                                    <Pencil className="size-3.5 text-app-blue" />
+                                    <span>Editar</span>
+                                  </button>
+                                  <button
+                                    aria-label={`Eliminar ${product.name}`}
+                                    onClick={() => void deleteProduct(product)}
+                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive"
+                                  >
+                                    <Trash2 className="size-3.5 text-destructive" />
+                                    <span>Eliminar</span>
+                                  </button>
+                                  <button
+                                    aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
+                                    onClick={() => void toggleProduct(product)}
+                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
+                                  >
+                                    <span>{product.active ? "Desactivar" : "Activar"}</span>
+                                  </button>
                                 </div>
                               </article>
                             ))}
-                          {!products.some((product) => {
-                            const term = catalogNameFilter.trim().toLocaleLowerCase("pt-MZ");
-                            const brandName = brands.find((brand) => brand.id === product.brand_id)?.name ?? "";
-                            return !term || [product.name, product.code, brandName]
-                              .some((value) => value.toLocaleLowerCase("pt-MZ").includes(term));
-                          }) && <div className="px-4 py-8 text-center text-sm text-app-muted">Nenhum produto encontrado.</div>}
+                            {!filteredAdminProducts.length && (
+                              <div className="px-4 py-10 text-center text-sm text-app-muted">
+                                Nenhum produto encontrado.
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                            {filteredAdminProducts.map((product) => (
+                              <article
+                                key={product.id}
+                                className="flex flex-col overflow-hidden rounded-xl border border-app-border bg-card shadow-xs transition hover:border-app-accent/70 hover:shadow-sm"
+                              >
+                                <div className="product-photo relative flex h-40 items-center justify-center overflow-hidden p-3">
+                                  {product.image_url ? (
+                                    <img
+                                      loading="lazy"
+                                      width={400}
+                                      height={400}
+                                      src={product.image_url}
+                                      alt={product.name}
+                                      className="h-full w-full object-contain"
+                                    />
+                                  ) : (
+                                    <Package className="size-10 text-app-border" />
+                                  )}
+                                  <span
+                                    className={`absolute left-2.5 top-2.5 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                                      product.active
+                                        ? "border-success/25 bg-card/95 text-success"
+                                        : "border-app-border bg-card/95 text-app-muted"
+                                    }`}
+                                  >
+                                    {product.active ? "Activo" : "Desactivado"}
+                                  </span>
+                                </div>
+                                <div className="flex flex-1 flex-col gap-1 border-t border-app-border/60 p-3">
+                                  <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-primary">
+                                    Cód.: {product.code}
+                                  </p>
+                                  <h3
+                                    title={product.name}
+                                    className="line-clamp-2 min-h-8 text-sm font-semibold leading-4 text-app-text"
+                                  >
+                                    {product.name}
+                                  </h3>
+                                  <p className="truncate text-xs text-app-muted">
+                                    {brands.find((brand) => brand.id === product.brand_id)
+                                      ?.name ?? "Sem marca"}{" "}
+                                    ·{" "}
+                                    {categories.find(
+                                      (category) => category.id === product.category_id,
+                                    )?.name ?? "Sem categoria"}
+                                  </p>
+                                  <p className="mt-1 text-sm font-bold tabular-nums text-success">
+                                    {Number(product.price ?? 0).toLocaleString("pt-MZ", {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}{" "}
+                                    MT
+                                  </p>
+                                  <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-app-border pt-2.5">
+                                    <button
+                                      aria-label={`Editar ${product.name}`}
+                                      onClick={() => startProductEdit(product)}
+                                      className="app-secondary-button min-h-8 flex-1 gap-1 px-2 text-xs"
+                                    >
+                                      <Pencil className="size-3.5 text-app-blue" />
+                                      <span>Editar</span>
+                                    </button>
+                                    <button
+                                      aria-label={`Eliminar ${product.name}`}
+                                      onClick={() => void deleteProduct(product)}
+                                      className="app-secondary-button min-h-8 flex-1 gap-1 px-2 text-xs text-destructive"
+                                    >
+                                      <Trash2 className="size-3.5 text-destructive" />
+                                      <span>Eliminar</span>
+                                    </button>
+                                    <button
+                                      aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
+                                      onClick={() => void toggleProduct(product)}
+                                      className="app-secondary-button min-h-8 w-full gap-1 px-2 text-xs"
+                                    >
+                                      <span>{product.active ? "Desactivar" : "Activar"}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              </article>
+                            ))}
+                          </div>
+                          {!filteredAdminProducts.length && (
+                            <Empty text="Nenhum produto encontrado." />
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
 
                 {page === "categories" && isAdmin && (
                   <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold">Categorias</h2>
                         <p className="text-sm text-app-muted">
@@ -2782,13 +3107,14 @@ function Workspace() {
                             </h3>
                             <button
                               type="button"
+                              aria-label="Fechar"
                               onClick={() => {
                                 setShowCategoryForm(false);
                                 setEditingCategory(null);
                               }}
-                              className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted"
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
                             >
-                              ✕
+                              <X className="size-4" />
                             </button>
                           </div>
                           <label className="mt-5 block text-sm font-medium">
@@ -2825,7 +3151,7 @@ function Workspace() {
 
                 {page === "brands" && isAdmin && (
                   <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold">Marcas</h2>
                         <p className="text-sm text-app-muted">Gerencie as marcas do catálogo</p>
@@ -2841,7 +3167,7 @@ function Workspace() {
                         + Criar marca
                       </button>
                     </div>
-                    <div className="overflow-hidden rounded-xl border border-app-border bg-card">
+                    <div className="overflow-hidden rounded-xl border border-app-border bg-card shadow-xs">
                       <div className="hidden grid-cols-[minmax(220px,2fr)_minmax(120px,1fr)_minmax(100px,0.8fr)_minmax(260px,1.5fr)] gap-3 border-b border-app-border bg-muted/40 px-4 py-3 text-[11px] font-semibold uppercase tracking-wide text-app-muted lg:grid">
                         <span>Marca</span><span>Produtos</span><span>Estado</span><span className="text-right">Acções</span>
                       </div>
@@ -2849,7 +3175,11 @@ function Workspace() {
                         {brands.map((brand) => (
                           <article key={brand.id} className="grid grid-cols-1 items-center gap-3 px-3 py-3 transition-colors hover:bg-muted/30 sm:px-4 lg:grid-cols-[minmax(220px,2fr)_minmax(120px,1fr)_minmax(100px,0.8fr)_minmax(260px,1.5fr)] lg:gap-3">
                             <button
-                              onClick={() => { setCatalogNameFilter(brand.name); navigatePage("products"); }}
+                              onClick={() => {
+                                setAdminBrandFilter(brand.id);
+                                setCatalogNameFilter("");
+                                navigatePage("products");
+                              }}
                               className="flex min-w-0 items-center gap-3 text-left"
                               title={`Ver produtos da marca ${brand.name}`}
                             >
@@ -2859,7 +3189,7 @@ function Workspace() {
                                 <span className="block text-xs text-app-muted">Abrir produtos desta marca</span>
                               </span>
                             </button>
-                            <div><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Produtos: </span><span className="text-xs text-app-text">{products.filter((product) => product.brand_id === brand.id).length}</span></div>
+                            <div><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Produtos: </span><span className="text-xs tabular-nums text-app-text">{products.filter((product) => product.brand_id === brand.id).length}</span></div>
                             <div><span className="text-[10px] font-semibold uppercase text-app-muted lg:hidden">Estado: </span><span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold ${brand.active ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-500"}`}>{brand.active ? "Activa" : "Desactivada"}</span></div>
                             <div className="flex flex-wrap items-center gap-1.5 border-t border-app-border pt-2 lg:justify-end lg:border-0 lg:pt-0">
                               <button
@@ -2907,13 +3237,14 @@ function Workspace() {
                             </h3>
                             <button
                               type="button"
+                              aria-label="Fechar"
                               onClick={() => {
                                 setShowBrandForm(false);
                                 setEditingBrand(null);
                               }}
-                              className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted"
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
                             >
-                              ✕
+                              <X className="size-4" />
                             </button>
                           </div>
                           <label className="mt-5 block text-sm font-medium">Nome da marca</label>
@@ -2970,7 +3301,7 @@ function Workspace() {
                         </p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <button
                         onClick={() => void updateRouteVisit(selectedVisit, "completed")}
                         className="flex min-h-36 flex-col items-center justify-center rounded-xl bg-linear-to-b from-app-accent to-success p-3 text-app-active-foreground"
@@ -3072,7 +3403,7 @@ function Workspace() {
 
                 {page === "zones" && isAdmin && (
                   <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold">Zonas</h2>
                         <p className="text-sm text-app-muted">
@@ -3209,13 +3540,14 @@ function Workspace() {
                             </h3>
                             <button
                               type="button"
+                              aria-label="Fechar"
                               onClick={() => {
                                 setShowZoneForm(false);
                                 setEditingZone(null);
                               }}
-                              className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted"
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
                             >
-                              ✕
+                              <X className="size-4" />
                             </button>
                           </div>
                           <div className="mt-5 grid gap-3">
@@ -3576,7 +3908,7 @@ function Workspace() {
 
                 {page === "users" && isAdmin && (
                   <div className="space-y-5">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold">{t("Utilizadores")}</h2>
                         <p className="text-sm text-app-muted">Gerencie os acessos à plataforma.</p>
@@ -3671,13 +4003,14 @@ function Workspace() {
                             </h3>
                             <button
                               type="button"
+                              aria-label="Fechar"
                               onClick={() => {
                                 setShowUserForm(false);
                                 setEditingUser(null);
                               }}
-                              className="rounded-lg px-2 py-1 text-app-muted hover:bg-muted"
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
                             >
-                              ✕
+                              <X className="size-4" />
                             </button>
                           </div>
                           <div className="mt-5 grid gap-3">
@@ -3768,7 +4101,7 @@ function Workspace() {
                         </p>
                       </div>
                       <select
-                        className="rounded-xl border bg-card px-3 py-2"
+                        className="w-full rounded-xl border border-app-border bg-card px-3 py-2 text-sm sm:w-auto"
                         value={historyFilter}
                         aria-label={t("Filtrar por cliente")}
                         onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderCompany: e.target.value }) })}
@@ -3782,11 +4115,11 @@ function Workspace() {
                       </select>
                     </div>
                     <div className="app-card flex flex-wrap items-end gap-3 p-4">
-                      <label className="text-sm font-semibold">{t("Data das encomendas")}
+                      <label className="min-w-[160px] flex-1 text-sm font-semibold sm:flex-none">{t("Data das encomendas")}
                         <input type="date" className="app-input mt-1 block" value={historyDate}
                           onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderDate: e.target.value }) })} />
                       </label>
-                      <label className="text-sm font-semibold">{t("Estado das encomendas")}
+                      <label className="min-w-[160px] flex-1 text-sm font-semibold sm:flex-none">{t("Estado das encomendas")}
                         <select aria-label={t("Estado das encomendas")} className="app-input mt-1 block" value={historyStatus}
                           onChange={(e) => void navigate({ search: (previous) => ({ ...previous, orderStatus: e.target.value }) })}>
                           <option value="all">{t("Todos os estados")}</option>
@@ -3801,20 +4134,20 @@ function Workspace() {
                     </div>
                     <div className="space-y-3">
                       {reportOrders.map((order) => (
-                        <article key={order.id} data-testid={`order-${order.id}`} className="rounded-2xl border bg-card p-5">
+                        <article key={order.id} data-testid={`order-${order.id}`} className="app-card p-4 sm:p-5">
                           <div className="flex flex-wrap items-center justify-between gap-3">
                             <div>
                               <p className="font-bold">
                                 {companies.find((c) => c.id === order.company_id)?.name ??
                                   "Cliente"}
                               </p>
-                              <p className="text-xs text-app-muted">
+                              <p className="text-xs text-app-muted tabular-nums">
                                 {new Date(order.created_at).toLocaleString("pt-MZ")} ·{" "}
                                 {orderItems.filter((i) => i.order_id === order.id).length} produtos
                               </p>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <span className="rounded-full bg-muted px-3 py-1 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
                                 {t(order.status === "completed" ? "Concluída" : order.status === "submitted" ? "Em andamento" : order.status === "cancelled" ? "Cancelada" : order.status)}
                               </span>
                               {isAdmin && order.status === "submitted" && (
