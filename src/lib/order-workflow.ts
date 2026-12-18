@@ -74,7 +74,7 @@ function orderStatusLabel(status: string): string {
 }
 
 export function buildOrderExportRows(input: OrderExportInput): (string | number)[][] {
-  const { order, company, zone, createdByName, visitNotes, items, products, brands, categories } = input;
+  const { order, company, zone, createdByName, visitNotes, items, products } = input;
   const formattedDate = new Date(order.created_at).toLocaleString("pt-MZ", {
     timeZone: "Africa/Maputo",
   });
@@ -87,27 +87,19 @@ export function buildOrderExportRows(input: OrderExportInput): (string | number)
     const product = item.product_id
       ? products.find((entry) => entry.id === item.product_id)
       : undefined;
-    const brandName = product?.brand_id
-      ? (brands.find((entry) => entry.id === product.brand_id)?.name ?? "—")
-      : "—";
-    const categoryName = product?.category_id
-      ? (categories.find((entry) => entry.id === product.category_id)?.name ?? "—")
-      : "—";
     const qty = Number(item.quantity.toFixed(2));
     const unitPrice = Number(Number(product?.price ?? 0).toFixed(2));
-    const subtotal = Number((unitPrice * item.quantity).toFixed(2));
+    const valor = Number((unitPrice * item.quantity).toFixed(2));
     totalQuantity += qty;
-    totalAmount += subtotal;
+    totalAmount += valor;
 
     return [
       item.product_code,
       item.product_name,
-      brandName,
-      categoryName,
-      item.unit,
       qty,
+      item.unit,
       unitPrice,
-      subtotal,
+      valor,
     ];
   });
 
@@ -125,24 +117,13 @@ export function buildOrderExportRows(input: OrderExportInput): (string | number)
     ["Subzona", zone?.name || "—"],
     ["Anotações", notes],
     [],
-    [
-      "Código / Artigo",
-      "Produto",
-      "Marca",
-      "Categoria",
-      "Unidade",
-      "Quantidade",
-      "Preço Unitário (MT)",
-      "Subtotal (MT)",
-    ],
+    ["Artigo", "Descrição", "Qtd.", "Un.", "Pr. Unitario", "Valor"],
     ...itemRows,
     [
       "TOTAL",
       `${items.length} produto(s)`,
-      "",
-      "",
-      "",
       Number(totalQuantity.toFixed(2)),
+      "",
       "",
       Number(totalAmount.toFixed(2)),
     ],

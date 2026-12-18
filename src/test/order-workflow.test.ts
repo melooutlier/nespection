@@ -68,16 +68,22 @@ describe("Order workflow", () => {
     expect(rows).toContainEqual(["Responsável", "joao.silva"]);
     expect(rows).toContainEqual(["Anotações", "Entregar pela manhã"]);
     expect(rows).toContainEqual([
+      "Artigo",
+      "Descrição",
+      "Qtd.",
+      "Un.",
+      "Pr. Unitario",
+      "Valor",
+    ]);
+    expect(rows).toContainEqual([
       "ART-001",
       "Bolacha Roma 200g",
-      "Roma",
-      "Bolachas",
-      "CX",
       3,
+      "CX",
       450,
       1350,
     ]);
-    expect(rows).toContainEqual(["TOTAL", "1 produto(s)", "", "", "", 3, "", 1350]);
+    expect(rows).toContainEqual(["TOTAL", "1 produto(s)", 3, "", "", 1350]);
 
     const blob = buildXlsx(rows);
     expect(blob.size).toBeGreaterThan(0);
