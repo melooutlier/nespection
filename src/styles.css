@@ -246,8 +246,8 @@
   background-color: var(--card);
   color: var(--app-text);
   border: 1px solid var(--app-border);
-  border-radius: 0.75rem;
-  box-shadow: 0 1px 2px oklch(0.23 0.035 240 / 4%);
+  border-radius: 0.875rem;
+  box-shadow: 0 1px 3px oklch(0.23 0.035 240 / 5%), 0 1px 2px oklch(0.23 0.035 240 / 3%);
 }
 
 @utility app-button {
@@ -255,20 +255,24 @@
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background-color: var(--app-accent);
   color: var(--app-active-foreground);
   padding: 0.625rem 1rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
   font-weight: 600;
-  box-shadow: 0 1px 2px oklch(0.23 0.035 240 / 8%);
-  transition: background-color 150ms ease;
+  box-shadow: 0 1px 2px oklch(0.23 0.035 240 / 10%);
+  transition: background-color 150ms ease, transform 120ms ease, box-shadow 150ms ease;
   &:hover {
     background-color: var(--app-accent-hover);
   }
+  &:active:not(:disabled) {
+    transform: translateY(0.5px);
+  }
   &:disabled {
     opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
@@ -278,34 +282,37 @@
   justify-content: center;
   gap: 0.5rem;
   border: 1px solid var(--app-border);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background-color: var(--card);
   color: var(--app-text);
   padding: 0.55rem 0.85rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
   font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease;
   &:hover {
     background-color: var(--muted);
+    border-color: color-mix(in oklab, var(--app-border) 70%, var(--app-text));
   }
 }
 
 @utility app-input {
   width: 100%;
   border: 1px solid var(--app-border);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background-color: var(--card);
   color: var(--app-text);
   padding: 0.625rem 0.875rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
   outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
   &::placeholder {
     color: var(--app-muted);
   }
   &:focus {
     border-color: var(--app-accent);
-    box-shadow: 0 0 0 2px color-mix(in oklab, var(--app-accent) 18%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--app-accent) 16%, transparent);
   }
 }
 
@@ -316,9 +323,10 @@
   height: 2.25rem;
   flex-shrink: 0;
   border: 1px solid var(--app-border);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background-color: var(--card);
   color: var(--app-muted);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
   &:hover {
     background-color: var(--muted);
     color: var(--app-text);

@@ -30,9 +30,8 @@ export const usernameLogin = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<LoginResult> => {
     setResponseHeader("Cache-Control", "no-store");
     if (!data) return { error: INVALID_CREDENTIALS };
-    const url = process.env['SUPABASE_URL'];
-    const key = process.env['SUPABASE_PUBLISHABLE_KEY'];
-    if (!url || !key) return { error: INVALID_CREDENTIALS };
+    const url = process.env['SUPABASE_URL'] ?? '';
+    const key = process.env['SUPABASE_PUBLISHABLE_KEY'] ?? '';
     try {
       const { authenticateUsername, bootstrapAdministrator } = await import("./username-login.server");
       const credentials = { username: data.username, password: data.password };
