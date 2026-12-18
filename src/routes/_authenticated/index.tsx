@@ -107,8 +107,7 @@ function Workspace() {
   const [catalogExpanded, setCatalogExpanded] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [selectedArea, setSelectedArea] = useState("");
-  const [expandedAreas, setExpandedAreas] = useState<string[]>([]);
+  const [selectedZoneId, setSelectedZoneId] = useState("");
   const [expandedZoneIds, setExpandedZoneIds] = useState<string[]>([]);
   const [showRouteForm, setShowRouteForm] = useState(false);
   const [brandMenu, setBrandMenu] = useState<string | null>(null);
@@ -340,9 +339,7 @@ function Workspace() {
   const [newCompanyAddress, setNewCompanyAddress] = useState("");
   const [newCompanyReference, setNewCompanyReference] = useState("");
   const [newCompanyZone, setNewCompanyZone] = useState("");
-  const [newZoneArea, setNewZoneArea] = useState("");
   const [newZoneName, setNewZoneName] = useState("");
-  const [creatingMainZone, setCreatingMainZone] = useState(false);
   const [showZoneForm, setShowZoneForm] = useState(false);
   const [editingZone, setEditingZone] = useState<Zone | null>(null);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
@@ -743,24 +740,26 @@ function Workspace() {
   }
 
   async function createZone() {
-    if (!newZoneArea.trim() || !newZoneName.trim()) {
-      toast.error("Indique a zona principal e o nome da subzona.");
+    if (!newZoneName.trim()) {
+      toast.error("Indique o nome da zona.");
       return;
     }
+    const zoneName = newZoneName.trim();
     const query = editingZone
       ? supabase
           .from("zones")
-          .update({ area: newZoneArea.trim(), name: newZoneName.trim() })
+          .update({ area: zoneName, name: zoneName })
           .eq("id", editingZone.id)
-      : supabase.from("zones").insert({ area: newZoneArea.trim(), name: newZoneName.trim() });
+      : supabase.from("zones").insert({ area: zoneName, name: zoneName });
     const { error } = await query;
     if (error) toast.error(error.message);
     else {
       setNewZoneArea("");
       setNewZoneName("");
       setEditingZone(null);
+      setShowZoneForm(false);
       await loadData();
-      toast.success(editingZone ? "Subzona actualizada." : "Subzona criada.");
+      toast.success(editingZone ? "Zona actualizada." : "Zona criada.");
     }
   }
 
@@ -771,20 +770,20 @@ function Workspace() {
       .eq("id", zone.id);
     if (error) toast.error(error.message);
     else {
-      toast.success(zone.active ? "Subzona desactivada." : "Subzona activada.");
+      toast.success(zone.active ? "Zona desactivada." : "Zona activada.");
       await loadData();
     }
   }
 
   async function deleteZone(zone: Zone) {
     setConfirmation({
-      message: `Remover a subzona "${zone.name}"? Os clientes associados serão preservados, mas ficarão sem subzona atribuída.`,
+      message: `Remover a zona "${zone.name}"? Os clientes associados serão preservados, mas ficarão sem zona atribuída.`,
       action: async () => {
         const { error } = await supabase.from("zones").delete().eq("id", zone.id);
         if (error) toast.error(error.message);
         else {
           setExpandedZoneIds((current) => current.filter((id) => id !== zone.id));
-          toast.success("Subzona removida.");
+          toast.success("Zona removida.");
           await loadData();
         }
       },
@@ -1231,10 +1230,12 @@ function Workspace() {
     if (!["products", "brands", "categories"].includes(target)) setCatalogExpanded(false);
     if (window.innerWidth < 768) setSidebarOpen(false);
   };
-  const areaNames = [...new Set(zones.map((zone) => zone.area))];
-  const currentArea = areaNames.includes(selectedArea)
-    ? selectedArea
-    : (areaNames[0] ?? "Sem zona atribuída");
+  const selectedZone = selectedZoneId === "__unassigned__"
+    ? null
+    : zones.find((zone) => zone.id === selectedZoneId) ?? zones[0] ?? null;
+  const selectedZoneCompanies = selectedZone
+    ? companies.filter((company) => company.active && company.zone_id === selectedZone.id)
+    : companies.filter((company) => company.active && !company.zone_id);
   const pendingVisits = routeVisits.filter(
     (visit) => visit.status === "planned" || visit.status === "in_progress",
   );
@@ -2177,50 +2178,47 @@ function Workspace() {
                           Zonas
                         </h3>
                         <div className="space-y-1 p-2">
-                          {[...areaNames, "Sem zona atribuída"].map((area) => (
+                          {zones.map((zone) => (
                             <button
-                              key={area}
-                              onClick={() => setSelectedArea(area)}
-                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
+                              key={zone.id}
+                              onClick={() => setSelectedZoneId(zone.id)}
+                              className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm ${selectedZone?.id === zone.id ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
                             >
-                              <span
-                                className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
-                              />
-                              {area}
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span className={`h-4 w-1 shrink-0 rounded-full ${selectedZone?.id === zone.id ? "bg-app-accent" : "bg-app-border"}`} />
+                                <span className="truncate">{zone.name}</span>
+                              </span>
+                              <span className="text-xs text-app-muted">{companies.filter((company) => company.active && company.zone_id === zone.id).length}</span>
                             </button>
                           ))}
+                          <button
+                            onClick={() => setSelectedZoneId("__unassigned__")}
+                            className={`flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-3 text-left text-sm ${!selectedZone ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className={`h-4 w-1 rounded-full ${!selectedZone ? "bg-app-accent" : "bg-app-border"}`} />
+                              Sem zona atribuída
+                            </span>
+                            <span className="text-xs text-app-muted">{companies.filter((company) => company.active && !company.zone_id).length}</span>
+                          </button>
                         </div>
                       </section>
                       <section className="app-card overflow-hidden">
                         <h3 className="border-b border-app-border px-4 py-3 font-bold">
-                          Zona: {selectedArea || currentArea}
+                          {selectedZone ? `Zona: ${selectedZone.name}` : "Clientes sem zona atribuída"}
                         </h3>
-                        <div className="space-y-4 p-4">
-                          {((selectedArea || currentArea) === "Sem zona atribuída"
-                            ? [{ id: "", name: "Clientes sem zona" }]
-                            : zones.filter((zone) => zone.area === (selectedArea || currentArea))
-                          ).map((zone) => (
-                            <div key={zone.id}>
-                              <h4 className="mb-2 text-sm font-bold">{zone.name}</h4>
-                              <div className="space-y-2">
-                                {activeCompanies
-                                  .filter((company) =>
-                                    zone.id ? company.zone_id === zone.id : !company.zone_id,
-                                  )
-                                  .map((company) => (
-                                    <div
-                                      key={company.id}
-                                      className="flex items-center gap-3 text-sm"
-                                    >
-                                      <CheckCircle2 className="size-4 shrink-0 text-app-accent" />
-                                      <span>{company.short_name || company.name}</span>
-                                    </div>
-                                  ))}
-                              </div>
+                        <div className="space-y-2 p-4">
+                          {selectedZoneCompanies.map((company) => (
+                            <div key={company.id} className="flex items-start gap-3 rounded-lg bg-app-shell p-3 text-sm">
+                              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-app-accent" />
+                              <span className="min-w-0">
+                                <span className="block font-semibold">{company.short_name || company.name}</span>
+                                {company.address && <span className="mt-0.5 block text-xs text-app-muted">{company.address}</span>}
+                              </span>
                             </div>
                           ))}
-                          {!activeCompanies.length && (
-                            <p className="text-sm text-app-muted">Ainda não existem clientes.</p>
+                          {!selectedZoneCompanies.length && (
+                            <p className="text-sm text-app-muted">Ainda não existem clientes nesta zona.</p>
                           )}
                         </div>
                       </section>
@@ -3076,15 +3074,13 @@ function Workspace() {
                       <div>
                         <h2 className="text-2xl font-bold">Zonas</h2>
                         <p className="text-sm text-app-muted">
-                          Organize os clientes por zona e subzona.
+                          Cada zona pode abranger vários endereços de clientes.
                         </p>
                       </div>
                       <button
                         onClick={() => {
                           setEditingZone(null);
-                          setNewZoneArea("");
                           setNewZoneName("");
-                          setCreatingMainZone(zones.length === 0);
                           setShowZoneForm(true);
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
@@ -3093,105 +3089,76 @@ function Workspace() {
                       </button>
                     </div>
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                      {[...new Set(zones.map((zone) => zone.area))].map((area) => {
-                        const areaZones = zones.filter((zone) => zone.area === area);
-                        const expanded = expandedAreas.includes(area);
+                      {zones.map((zone) => {
+                        const zoneCompanies = companies.filter((company) => company.zone_id === zone.id);
+                        const clientsExpanded = expandedZoneIds.includes(zone.id);
                         return (
-                          <article key={area} className="overflow-hidden rounded-2xl border bg-card">
-                            <button
-                              type="button"
-                              aria-expanded={expanded}
-                              onClick={() => setExpandedAreas((current) =>
-                                current.includes(area) ? current.filter((item) => item !== area) : [...current, area],
-                              )}
-                              className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-app-shell"
-                            >
-                              <div>
-                                <h3 className="font-bold">{area}</h3>
-                                <p className="mt-1 text-xs text-app-muted">
-                                  {areaZones.length} subzonas · {areaZones.reduce((sum, zone) => sum + companies.filter((company) => company.zone_id === zone.id).length, 0)} clientes
-                                </p>
+                          <article key={zone.id} className="overflow-hidden rounded-2xl border bg-card">
+                            <div className="flex items-start justify-between gap-3 p-4">
+                              <button
+                                type="button"
+                                aria-expanded={clientsExpanded}
+                                onClick={() => setExpandedZoneIds((current) =>
+                                  current.includes(zone.id) ? current.filter((id) => id !== zone.id) : [...current, zone.id],
+                                )}
+                                className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                              >
+                                <ChevronRight className={`mt-0.5 size-4 shrink-0 transition-transform ${clientsExpanded ? "rotate-90" : ""}`} />
+                                <span className="min-w-0">
+                                  <span className="block font-bold">{zone.name}</span>
+                                  <span className="mt-1 block text-xs text-app-muted">
+                                    {zoneCompanies.length} clientes · {zone.active ? "Activa" : "Inactiva"}
+                                  </span>
+                                </span>
+                              </button>
+                              <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                                <button
+                                  onClick={() => {
+                                    setEditingZone(zone);
+                                    setNewZoneName(zone.name);
+                                    setShowZoneForm(true);
+                                  }}
+                                  className="rounded-md border bg-card px-2 py-1 text-xs text-app-blue"
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  onClick={() => void deleteZone(zone)}
+                                  className="rounded-md border bg-card px-2 py-1 text-xs text-destructive"
+                                >
+                                  Eliminar
+                                </button>
+                                <button
+                                  onClick={() => void toggleZone(zone)}
+                                  className="rounded-md border bg-card px-2 py-1 text-xs"
+                                >
+                                  {zone.active ? "Desactivar" : "Activar"}
+                                </button>
                               </div>
-                              <ChevronRight className={`size-5 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`} />
-                            </button>
-                            {expanded && (
-                              <div className="space-y-2 border-t p-3">
-                                {areaZones.map((zone) => {
-                                  const zoneCompanies = companies.filter((company) => company.zone_id === zone.id);
-                                  const clientsExpanded = expandedZoneIds.includes(zone.id);
-                                  return (
-                                    <div key={zone.id} className="rounded-xl bg-app-shell p-3">
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <button
-                                          type="button"
-                                          aria-expanded={clientsExpanded}
-                                          onClick={() => setExpandedZoneIds((current) =>
-                                            current.includes(zone.id) ? current.filter((id) => id !== zone.id) : [...current, zone.id],
-                                          )}
-                                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                        >
-                                          <ChevronRight className={`size-4 shrink-0 transition-transform ${clientsExpanded ? "rotate-90" : ""}`} />
-                                          <span className="min-w-0">
-                                            <span className="block text-sm font-semibold">{zone.name}</span>
-                                            <span className="block text-xs text-app-muted">
-                                              {zoneCompanies.length} clientes · {zone.active ? "Activa" : "Inactiva"}
-                                            </span>
-                                          </span>
-                                        </button>
-                                        <div className="flex shrink-0 flex-wrap gap-1">
-                                          <button
-                                            onClick={() => {
-                                              setEditingZone(zone);
-                                              setNewZoneArea(zone.area);
-                                              setNewZoneName(zone.name);
-                                              setCreatingMainZone(false);
-                                              setShowZoneForm(true);
-                                            }}
-                                            className="rounded-md border bg-card px-2 py-1 text-xs text-app-blue"
-                                          >
-                                            Editar
-                                          </button>
-                                          <button
-                                            onClick={() => void deleteZone(zone)}
-                                            className="rounded-md border bg-card px-2 py-1 text-xs text-destructive"
-                                          >
-                                            Eliminar
-                                          </button>
-                                          <button
-                                            onClick={() => void toggleZone(zone)}
-                                            className="rounded-md border bg-card px-2 py-1 text-xs"
-                                          >
-                                            {zone.active ? "Desactivar" : "Activar"}
-                                          </button>
-                                        </div>
-                                      </div>
-                                      {clientsExpanded && (
-                                        <div className="mt-3 space-y-2 border-t pt-2">
-                                          {zoneCompanies.map((company) => (
-                                            <div key={company.id} className="rounded-lg bg-card px-3 py-2">
-                                              <p className="text-sm font-medium">{company.short_name || company.name}</p>
-                                              {company.address && <p className="text-xs text-app-muted">{company.address}</p>}
-                                            </div>
-                                          ))}
-                                          {!zoneCompanies.length && <p className="text-xs text-app-muted">Ainda não existem clientes nesta subzona.</p>}
-                                        </div>
-                                      )}
-                                    </div>
-                                  );
-                                })}
+                            </div>
+                            {clientsExpanded && (
+                              <div className="space-y-2 border-t bg-app-shell p-3">
+                                {zoneCompanies.map((company) => (
+                                  <div key={company.id} className="rounded-lg bg-card px-3 py-2">
+                                    <p className="text-sm font-medium">{company.short_name || company.name}</p>
+                                    {company.address && <p className="mt-0.5 text-xs text-app-muted">{company.address}</p>}
+                                  </div>
+                                ))}
+                                {!zoneCompanies.length && <p className="text-xs text-app-muted">Ainda não existem clientes nesta zona.</p>}
                               </div>
                             )}
                           </article>
                         );
                       })}
+                      {!zones.length && <p className="text-sm text-app-muted">Ainda não existem zonas registadas.</p>}
                     </div>
                     {showZoneForm && (
                       <div
                         className="fixed inset-0 z-[90] grid place-items-center bg-foreground/50 p-4"
                         onMouseDown={(e) => {
                           if (e.target === e.currentTarget) {
-                            setShowZoneForm(false);
-                            setEditingZone(null);
+                              setShowZoneForm(false);
+                              setEditingZone(null);
                           }
                         }}
                       >
@@ -3205,7 +3172,7 @@ function Workspace() {
                         >
                           <div className="flex items-center justify-between">
                             <h3 className="text-lg font-bold">
-                              {editingZone ? "Editar subzona" : "Criar subzona"}
+                              {editingZone ? "Editar zona" : "Criar zona"}
                             </h3>
                             <button
                               type="button"
@@ -3218,59 +3185,18 @@ function Workspace() {
                               ✕
                             </button>
                           </div>
-                          <div className="mt-5 grid gap-3">
-                            <label className="text-sm font-medium">
-                              Zona principal
-                              {!creatingMainZone ? (
-                                <select
-                                  required
-                                  className="mt-1.5 w-full rounded-lg border bg-card px-3 py-2.5 font-normal"
-                                  value={newZoneArea}
-                                  onChange={(e) => {
-                                    if (e.target.value === "__new_main_zone__") {
-                                      setNewZoneArea("");
-                                      setCreatingMainZone(true);
-                                    } else {
-                                      setNewZoneArea(e.target.value);
-                                    }
-                                  }}
-                                >
-                                  <option value="">Seleccione a zona principal</option>
-                                  {[...new Set(zones.map((zone) => zone.area))].map((area) => (
-                                    <option key={area} value={area}>{area}</option>
-                                  ))}
-                                  <option value="__new_main_zone__">+ Criar nova zona principal</option>
-                                </select>
-                              ) : (
-                                <div className="mt-1.5 space-y-2">
-                                  <input
-                                    required
-                                    autoFocus
-                                    className="w-full rounded-lg border px-3 py-2.5 font-normal"
-                                    placeholder="Nome da nova zona principal"
-                                    value={newZoneArea}
-                                    onChange={(e) => setNewZoneArea(e.target.value)}
-                                  />
-                                  {zones.length > 0 && (
-                                    <button type="button" onClick={() => { setCreatingMainZone(false); setNewZoneArea(""); }} className="text-xs font-medium text-app-accent">
-                                      Escolher uma zona existente
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                              <p className="mt-1 text-xs text-app-muted">A subzona será criada dentro da zona principal seleccionada. Uma zona pode ter várias subzonas.</p>
-                            </label>
-                            <label className="text-sm font-medium">
-                              Subzona
-                              <input
-                                required
-                                className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
-                                placeholder="Ex.: Zona A"
-                                value={newZoneName}
-                                onChange={(e) => setNewZoneName(e.target.value)}
-                              />
-                            </label>
-                          </div>
+                          <label className="mt-5 block text-sm font-medium">
+                            Nome da zona
+                            <input
+                              required
+                              autoFocus
+                              className="mt-1.5 w-full rounded-lg border px-3 py-2.5 font-normal"
+                              placeholder="Ex.: Zimpeto"
+                              value={newZoneName}
+                              onChange={(e) => setNewZoneName(e.target.value)}
+                            />
+                            <span className="mt-1 block text-xs text-app-muted">As localizações e moradas são registadas no cadastro de cada cliente.</span>
+                          </label>
                           <div className="mt-5 flex justify-end gap-2">
                             <button
                               type="button"
@@ -3283,7 +3209,7 @@ function Workspace() {
                               Cancelar
                             </button>
                             <button className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground">
-                              {editingZone ? "Guardar alterações" : "Criar subzona"}
+                              {editingZone ? "Guardar alterações" : "Criar zona"}
                             </button>
                           </div>
                         </form>
