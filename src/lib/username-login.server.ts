@@ -2,8 +2,12 @@ import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { INVALID_CREDENTIALS, setupCredentialsSchema, verifyExactLogin, type LoginResult } from "./login-credentials";
 
-// First-admin setup is closed unless explicitly re-opened server-side.
+// First-admin setup is closed unless explicitly re-opened server-side,
+// or when running in local mock mode without Supabase credentials.
 export function firstAdminSetupEnabled(): boolean {
+  if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_PUBLISHABLE_KEY"]) {
+    return true;
+  }
   return process.env["ALLOW_FIRST_ADMIN_SETUP"] === "true";
 }
 
@@ -19,17 +23,19 @@ export async function authenticateUsername(
   key: string,
 ): Promise<LoginResult> {
   // Isolated per-request client: no sessions, passwords, or tokens in globals.
-  const auth = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: { fetch: (request, init) => {
-      const headers = new Headers(init?.headers);
-      if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) {
-        headers.delete("Authorization");
-      }
-      headers.set("apikey", key);
-      return fetch(request, { ...init, headers });
-    } },
-  });
+  const auth = url && key
+    ? createClient(url, key, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: (request, init) => {
+          const headers = new Headers(init?.headers);
+          if (key.startsWith("sb_") && headers.get("Authorization") === `Bearer ${key}`) {
+            headers.delete("Authorization");
+          }
+          headers.set("apikey", key);
+          return fetch(request, { ...init, headers });
+        } },
+      })
+    : supabaseAdmin;
 
   return verifyExactLogin(input, async (username) => {
     const { data: profile, error } = await supabaseAdmin.from("user_profiles")
