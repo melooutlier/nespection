@@ -1474,92 +1474,107 @@ function Workspace() {
     <main className="nespection-workspace min-h-screen bg-app-shell text-app-text">
       <div className="min-h-screen">
         <div className="flex min-h-screen">
-          {sidebarOpen && (
+          {isAdmin && sidebarOpen && (
             <button
               aria-label="Fechar menu"
               className="fixed inset-0 z-30 bg-foreground/30 md:hidden"
               onClick={() => setSidebarOpen(false)}
             />
           )}
-          <aside
-            className={`${sidebarOpen ? "flex" : "hidden"} fixed top-0 z-40 h-dvh w-[232px] shrink-0 flex-col bg-app-nav text-app-nav-foreground shadow-xl md:sticky md:shadow-none`}
-          >
-            <div className="flex h-[68px] shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-4">
-              <button
-                type="button"
-                onClick={() => navigatePage(isAdmin ? "dashboard" : "home")}
-                className="flex items-center gap-2.5 text-left"
-              >
-                <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
-                  <Package className="size-5" strokeWidth={2} />
-                </span>
-                <span className="font-display text-base font-bold tracking-tight">NESPECTION</span>
-              </button>
-              <button
-                type="button"
-                aria-label="Fechar menu"
-                onClick={() => setSidebarOpen(false)}
-                className="grid size-8 place-items-center rounded-lg text-app-nav-foreground/80 transition hover:bg-app-nav-hover md:hidden"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-            <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
-              {nav.map((item) => {
-                const Icon = item.icon;
-                if (item.id === "catalog")
+          {isAdmin && (
+            <aside
+              className={`${sidebarOpen ? "flex" : "hidden"} fixed top-0 z-40 h-dvh w-[232px] shrink-0 flex-col bg-app-nav text-app-nav-foreground shadow-xl md:sticky md:shadow-none`}
+            >
+              <div className="flex h-[68px] shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-4">
+                <button
+                  type="button"
+                  onClick={() => navigatePage("dashboard")}
+                  className="flex items-center gap-2.5 text-left"
+                >
+                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
+                    <Package className="size-5" strokeWidth={2} />
+                  </span>
+                  <span className="font-display text-base font-bold tracking-tight">NESPECTION</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Fechar menu"
+                  onClick={() => setSidebarOpen(false)}
+                  className="grid size-8 place-items-center rounded-lg text-app-nav-foreground/80 transition hover:bg-app-nav-hover md:hidden"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
+                {nav.map((item) => {
+                  const Icon = item.icon;
+                  if (item.id === "catalog")
+                    return (
+                      <div key={item.id}>
+                        <button
+                          onClick={() => setCatalogExpanded((value) => !value)}
+                          aria-expanded={catalogExpanded}
+                          className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20" : "hover:bg-app-nav-hover"}`}
+                        >
+                          <Icon className="size-[18px] shrink-0" />
+                          <span className="flex-1">{t("Catálogo")}</span>
+                          <ChevronDown className={`size-4 shrink-0 transition-transform ${catalogExpanded ? "rotate-180" : ""}`} />
+                        </button>
+                        {catalogExpanded && (
+                          <div className="space-y-1 py-1">
+                            {[
+                              { id: "products" as Page, label: "Produtos" },
+                              { id: "brands" as Page, label: "Marcas" },
+                              { id: "categories" as Page, label: "Categorias" },
+                            ].map((child) => (
+                              <button
+                                key={child.id}
+                                onClick={() => navigatePage(child.id)}
+                                className={`min-h-10 w-full rounded-lg pl-11 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/30 font-semibold" : "hover:bg-app-nav-hover"}`}
+                              >
+                                {t(child.label)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
                   return (
-                    <div key={item.id}>
-                      <button
-                        onClick={() => setCatalogExpanded((value) => !value)}
-                        aria-expanded={catalogExpanded}
-                        className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20" : "hover:bg-app-nav-hover"}`}
-                      >
-                        <Icon className="size-[18px] shrink-0" />
-                        <span className="flex-1">{t("Catálogo")}</span>
-                        <ChevronDown className={`size-4 shrink-0 transition-transform ${catalogExpanded ? "rotate-180" : ""}`} />
-                      </button>
-                      {catalogExpanded && (
-                        <div className="space-y-1 py-1">
-                          {[
-                            { id: "products" as Page, label: "Produtos" },
-                            { id: "brands" as Page, label: "Marcas" },
-                            { id: "categories" as Page, label: "Categorias" },
-                          ].map((child) => (
-                            <button
-                              key={child.id}
-                              onClick={() => navigatePage(child.id)}
-                              className={`min-h-10 w-full rounded-lg pl-11 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/30 font-semibold" : "hover:bg-app-nav-hover"}`}
-                            >
-                              {t(child.label)}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <button
+                      key={item.id}
+                      onClick={() => navigatePage(item.id)}
+                      className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "routes") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
+                    >
+                      <Icon className="size-[18px] shrink-0" />
+                      <span className="min-w-0 leading-4">{t(item.label)}</span>
+                    </button>
                   );
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => navigatePage(item.id)}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "routes") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
-                  >
-                    <Icon className="size-[18px] shrink-0" />
-                    <span className="min-w-0 leading-4">{t(item.label)}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
+                })}
+              </nav>
+            </aside>
+          )}
           <div className="min-w-0 flex-1">
             <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
-              <button
-                aria-label="Alternar menu"
-                onClick={() => setSidebarOpen((value) => !value)}
-                className="grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
-              >
-                <Menu className="size-[18px]" />
-              </button>
+              {isAdmin ? (
+                <button
+                  aria-label="Alternar menu"
+                  onClick={() => setSidebarOpen((value) => !value)}
+                  className="grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
+                >
+                  <Menu className="size-[18px]" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigatePage("home")}
+                  className="flex items-center gap-2.5 rounded-lg px-1 py-1 text-left transition hover:bg-muted/60"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
+                    <Package className="size-4" strokeWidth={2} />
+                  </span>
+                  <span className="font-display text-sm font-bold tracking-tight text-app-text">NESPECTION</span>
+                </button>
+              )}
               <div className="relative flex items-center gap-3 sm:gap-5">
                 <button
                   aria-label="Notificações"
@@ -1964,23 +1979,37 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
-                        {activeVisitId && selectedVisit && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCart([]);
-                              setCartOpen(false);
-                              setCompanyId("");
-                              setPendingOrderCompanyName("");
-                              setActiveVisitId(null);
-                              setOrderClientSearch("");
-                              setPage("client");
-                            }}
-                            className="app-secondary-button mb-2 min-h-8 px-3 py-1 text-xs"
-                          >
-                            <ArrowLeft className="size-3.5" />
-                            Voltar à visita
-                          </button>
+                        {(!isAdmin || (activeVisitId && selectedVisit)) && (
+                          <div className="mb-2 flex flex-wrap items-center gap-2">
+                            {!isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => navigatePage("home")}
+                                className="app-secondary-button min-h-8 px-3 py-1 text-xs"
+                              >
+                                <ArrowLeft className="size-3.5" />
+                                Voltar ao menu principal
+                              </button>
+                            )}
+                            {activeVisitId && selectedVisit && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCart([]);
+                                  setCartOpen(false);
+                                  setCompanyId("");
+                                  setPendingOrderCompanyName("");
+                                  setActiveVisitId(null);
+                                  setOrderClientSearch("");
+                                  setPage("client");
+                                }}
+                                className="app-secondary-button min-h-8 px-3 py-1 text-xs"
+                              >
+                                <ArrowLeft className="size-3.5" />
+                                Voltar à visita
+                              </button>
+                            )}
+                          </div>
                         )}
                         <h2 className="text-2xl font-bold">{!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}</h2>
                         <p className="text-sm text-app-muted">
@@ -2523,6 +2552,16 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
+                        {!isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("home")}
+                            className="app-secondary-button mb-2 min-h-8 px-3 py-1 text-xs"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                            Voltar ao menu principal
+                          </button>
+                        )}
                         <h2 className="text-2xl font-bold">
                           {isAdmin ? "Rotas e Zonas" : "Rotas"}
                         </h2>
@@ -3594,7 +3633,17 @@ function Workspace() {
                   const isCompleted = selectedVisit.status === "completed";
                   return (
                     <div className="mx-auto max-w-4xl space-y-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("home")}
+                            className="app-secondary-button min-h-9 px-3 text-xs"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                            Voltar ao menu principal
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => navigatePage("routes")}
@@ -4817,6 +4866,16 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
+                        {!isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("home")}
+                            className="app-secondary-button mb-2 min-h-8 px-3 py-1 text-xs"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                            Voltar ao menu principal
+                          </button>
+                        )}
                         <h2 className="text-2xl font-bold">{t("Relatórios de Encomendas")}</h2>
                         <p className="text-sm text-app-muted">
                           {t(
