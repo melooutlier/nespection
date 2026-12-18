@@ -459,7 +459,7 @@ function Workspace() {
       const admin = (rolesRes.data ?? []).some((r) => r.role === "admin");
       setIsAdmin(admin);
       if (!initialized.current) {
-        setPage(admin ? "dashboard" : "routes");
+        setPage(admin ? "dashboard" : "home");
         initialized.current = true;
       }
       setUsername(
@@ -1260,9 +1260,10 @@ function Workspace() {
         { id: "users", label: "Utilizadores", icon: UserRound },
       ]
     : [
+        { id: "home", label: "Início", icon: Home },
+        { id: "orders", label: "Iniciar encomenda", icon: ClipboardList },
         { id: "routes", label: "Rotas", icon: RouteIcon },
-        { id: "orders", label: "Encomendas", icon: ClipboardList },
-        { id: "history", label: "Relatórios de Encomendas", icon: BarChart3 },
+        { id: "history", label: "Relatórios", icon: BarChart3 },
       ];
 
   const signOut = () => void supabase.auth.signOut().then(() => window.location.assign("/auth"));
@@ -1307,12 +1308,16 @@ function Workspace() {
             className={`${sidebarOpen ? "flex" : "hidden"} fixed top-0 z-40 h-dvh w-[232px] shrink-0 flex-col bg-app-nav text-app-nav-foreground shadow-xl md:sticky md:shadow-none`}
           >
             <div className="flex h-[68px] shrink-0 items-center justify-between gap-2.5 border-b border-white/10 px-4">
-              <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => navigatePage(isAdmin ? "dashboard" : "home")}
+                className="flex items-center gap-2.5 text-left"
+              >
                 <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
                   <Package className="size-5" strokeWidth={2} />
                 </span>
                 <span className="font-display text-base font-bold tracking-tight">NESPECTION</span>
-              </div>
+              </button>
               <button
                 type="button"
                 aria-label="Fechar menu"
@@ -1457,65 +1462,122 @@ function Workspace() {
             </header>
             <div className="mx-auto max-w-[1480px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8">
               <section className="min-w-0">
-                {page === "home" && (
-                  <div className="space-y-4 sm:space-y-6">
-                    <div>
-                      <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-                        {t("Bem-vindo ao NESPECTION")}, {username}
-                      </h2>
-                      <p className="mt-1 text-xs text-app-muted sm:text-sm">
-                        {t("Controle encomendas, rotas, produtos e clientes num único lugar.")}
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-                      {[
-                        { label: t("Encomendas"), value: visibleOrders.length },
-                        { label: t("Rotas"), value: routes.length },
-                        { label: t("Produtos"), value: products.filter((p) => p.active).length },
-                        { label: t("Clientes"), value: activeCompanies.length },
-                      ].map((metric) => (
-                        <div
-                          key={metric.label}
-                          className="app-card flex aspect-[1.65/1] flex-col justify-center px-3.5 py-3 sm:aspect-auto sm:p-5"
-                        >
-                          <p className="text-xs leading-tight text-app-muted sm:text-sm">
-                            {metric.label}
-                          </p>
-                          <p className="mt-1 text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
-                            {metric.value}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                    <div>
-                      <h3 className="mb-2 text-sm font-bold sm:mb-3 sm:text-base">
-                        {t("Acesso rápido")}
-                      </h3>
-                      <div className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-2">
-                        {nav
-                          .filter((item) => item.id !== "dashboard")
-                          .map((item) => {
-                            const Icon = ICONS[item.id] ?? Package;
-                            return (
-                              <button
-                                key={item.id}
-                                onClick={() =>
-                                  setPage(item.id === "catalog" ? "products" : item.id)
-                                }
-                                className="app-card-interactive flex min-h-14 items-center gap-3.5 px-4 py-3.5 text-left sm:min-h-16 sm:gap-4 sm:px-5 sm:py-4"
+                {page === "home" &&
+                  (!isAdmin ? (
+                    <div className="flex min-h-[calc(100dvh-10rem)] flex-col items-center justify-center py-6">
+                      <div className="mb-8 text-center">
+                        <h2 className="text-2xl font-bold tracking-tight text-app-text sm:text-3xl">
+                          {t("Bem-vindo ao NESPECTION")}, {username}
+                        </h2>
+                        <p className="mt-1.5 text-sm text-app-muted">
+                          Seleccione uma opção para continuar.
+                        </p>
+                      </div>
+                      <div className="grid w-full max-w-4xl grid-cols-1 gap-4 sm:gap-5 md:grid-cols-3">
+                        {[
+                          {
+                            id: "orders" as Page,
+                            title: "Iniciar encomenda",
+                            subtitle: "Nova empresa ou pedido rápido",
+                            icon: ClipboardList,
+                            iconWrap: "bg-app-accent/15 text-success",
+                          },
+                          {
+                            id: "routes" as Page,
+                            title: "Rotas",
+                            subtitle: "Ver paragens e visitas do dia",
+                            icon: RouteIcon,
+                            iconWrap: "bg-app-blue/10 text-app-blue",
+                          },
+                          {
+                            id: "history" as Page,
+                            title: "Relatórios",
+                            subtitle: "Consultar e exportar encomendas",
+                            icon: BarChart3,
+                            iconWrap: "bg-app-orange/15 text-warning-foreground",
+                          },
+                        ].map((card) => {
+                          const CardIcon = card.icon;
+                          return (
+                            <button
+                              key={card.id}
+                              type="button"
+                              onClick={() => navigatePage(card.id)}
+                              className="app-card-interactive group flex min-h-44 flex-col items-center justify-center gap-3.5 p-6 text-center sm:min-h-52 sm:p-7"
+                            >
+                              <span
+                                className={`grid size-14 place-items-center rounded-2xl transition-transform duration-200 group-hover:scale-105 ${card.iconWrap}`}
                               >
-                                <Icon className="size-7 shrink-0 text-success sm:size-9 lg:size-6" />
-                                <span className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg lg:text-sm">
-                                  {t(item.label)}
-                                </span>
-                                <ChevronRight className="size-5 shrink-0 text-app-muted sm:size-6 lg:size-5" />
-                              </button>
-                            );
-                          })}
+                                <CardIcon className="size-7" strokeWidth={2} />
+                              </span>
+                              <div>
+                                <h3 className="text-lg font-bold text-app-text">{card.title}</h3>
+                                <p className="mt-1 text-xs text-app-muted">{card.subtitle}</p>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className="space-y-4 sm:space-y-6">
+                      <div>
+                        <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                          {t("Bem-vindo ao NESPECTION")}, {username}
+                        </h2>
+                        <p className="mt-1 text-xs text-app-muted sm:text-sm">
+                          {t("Controle encomendas, rotas, produtos e clientes num único lugar.")}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                        {[
+                          { label: t("Encomendas"), value: visibleOrders.length },
+                          { label: t("Rotas"), value: routes.length },
+                          { label: t("Produtos"), value: products.filter((p) => p.active).length },
+                          { label: t("Clientes"), value: activeCompanies.length },
+                        ].map((metric) => (
+                          <div
+                            key={metric.label}
+                            className="app-card flex aspect-[1.65/1] flex-col justify-center px-3.5 py-3 sm:aspect-auto sm:p-5"
+                          >
+                            <p className="text-xs leading-tight text-app-muted sm:text-sm">
+                              {metric.label}
+                            </p>
+                            <p className="mt-1 text-2xl font-bold tabular-nums sm:mt-2 sm:text-3xl">
+                              {metric.value}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      <div>
+                        <h3 className="mb-2 text-sm font-bold sm:mb-3 sm:text-base">
+                          {t("Acesso rápido")}
+                        </h3>
+                        <div className="grid grid-cols-1 gap-2.5 sm:gap-3 md:grid-cols-2">
+                          {nav
+                            .filter((item) => item.id !== "dashboard")
+                            .map((item) => {
+                              const Icon = ICONS[item.id] ?? Package;
+                              return (
+                                <button
+                                  key={item.id}
+                                  onClick={() =>
+                                    setPage(item.id === "catalog" ? "products" : item.id)
+                                  }
+                                  className="app-card-interactive flex min-h-14 items-center gap-3.5 px-4 py-3.5 text-left sm:min-h-16 sm:gap-4 sm:px-5 sm:py-4"
+                                >
+                                  <Icon className="size-7 shrink-0 text-success sm:size-9 lg:size-6" />
+                                  <span className="min-w-0 flex-1 text-base font-semibold leading-tight sm:text-lg lg:text-sm">
+                                    {t(item.label)}
+                                  </span>
+                                  <ChevronRight className="size-5 shrink-0 text-app-muted sm:size-6 lg:size-5" />
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 {page === "dashboard" &&
                   isAdmin &&
                   (() => {
@@ -1726,7 +1788,13 @@ function Workspace() {
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <h2 className="text-2xl font-bold">{!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}</h2>
-                        <p className="text-sm text-app-muted">{!companyId && !pendingOrderCompanyName ? "Seleccione um cliente ou crie um novo para iniciar a encomenda." : "Explore nosso catálogo de produtos"}</p>
+                        <p className="text-sm text-app-muted">
+                          {!companyId && !pendingOrderCompanyName
+                            ? isAdmin
+                              ? "Seleccione um cliente para iniciar a encomenda."
+                              : "Seleccione uma empresa ou crie uma nova empresa para iniciar a encomenda."
+                            : "Explore nosso catálogo de produtos"}
+                        </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
                         {(companyId || pendingOrderCompanyName) && (
@@ -1812,15 +1880,17 @@ function Workspace() {
                               <p className="px-3 py-6 text-center text-sm text-app-muted">Nenhum cliente encontrado.</p>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => { setNewCompany(""); setShowOrderClientForm(true); }}
-                            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-app-accent/60 px-3 py-3 text-sm font-semibold text-app-accent transition hover:bg-app-accent/10"
-                          >
-                            <Plus className="size-4" /> Novo cliente
-                          </button>
+                          {!isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => { setNewCompany(""); setShowOrderClientForm(true); }}
+                              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-app-accent/60 px-3 py-3 text-sm font-semibold text-app-accent transition hover:bg-app-accent/10"
+                            >
+                              <Plus className="size-4" /> Criar nova empresa
+                            </button>
+                          )}
                         </section>
-                        {showOrderClientForm && (
+                        {!isAdmin && showOrderClientForm && (
                           <div className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-foreground/55 p-3 backdrop-blur-[2px] sm:p-5">
                             <form
                               onSubmit={(event) => { event.preventDefault(); void createOrderClient(); }}
@@ -1828,21 +1898,21 @@ function Workspace() {
                             >
                               <div className="flex items-start justify-between gap-4 border-b border-app-border px-5 py-4">
                                 <div>
-                                  <h3 className="text-lg font-bold text-app-text">Adicionar cliente</h3>
-                                  <p className="mt-1 text-sm text-app-muted">Introduza apenas o nome. Os administradores completarão os restantes dados.</p>
+                                  <h3 className="text-lg font-bold text-app-text">Criar nova empresa</h3>
+                                  <p className="mt-1 text-sm text-app-muted">Introduza apenas o nome da empresa para avançar para o catálogo.</p>
                                 </div>
                                 <button type="button" aria-label="Fechar formulário" onClick={() => setShowOrderClientForm(false)}
                                   className="rounded-lg p-2 text-app-muted transition hover:bg-muted"><X className="size-5" /></button>
                               </div>
                               <div className="p-5">
-                                <label htmlFor="order-new-company-name" className="mb-1.5 block text-sm font-semibold text-app-text">Nome do cliente <span className="text-destructive">*</span></label>
+                                <label htmlFor="order-new-company-name" className="mb-1.5 block text-sm font-semibold text-app-text">Nome da empresa <span className="text-destructive">*</span></label>
                                 <input id="order-new-company-name" required autoFocus maxLength={140} className="app-input w-full"
-                                  placeholder="Escreva o nome do cliente" value={newCompany} onChange={(event) => setNewCompany(event.target.value)} />
+                                  placeholder="Escreva o nome da empresa" value={newCompany} onChange={(event) => setNewCompany(event.target.value)} />
                               </div>
                               <div className="flex flex-col-reverse gap-2 border-t border-app-border bg-app-shell/60 px-5 py-4 sm:flex-row sm:justify-end">
                                 <button type="button" onClick={() => setShowOrderClientForm(false)} className="rounded-xl border border-app-border bg-card px-4 py-2.5 text-sm font-semibold text-app-text hover:bg-muted">Cancelar</button>
                                 <button type="submit" disabled={busy || !newCompany.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-app-accent px-5 py-2.5 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
-                                  {busy ? "A guardar…" : <><Check className="size-4" /> Criar e seleccionar</>}
+                                  {busy ? "A guardar…" : <><Check className="size-4" /> Criar e avançar</>}
                                 </button>
                               </div>
                             </form>
@@ -1850,7 +1920,7 @@ function Workspace() {
                         )}
                       </>
                     )}
-                    {companyId ? (
+                    {companyId || pendingOrderCompanyName.trim() ? (
                     <>
                     <div className="app-card space-y-3 p-3 sm:p-4">
                       <div className="relative">
@@ -2065,7 +2135,7 @@ function Workspace() {
                                     size="icon"
                                     title={`Adicionar ${product.name}`}
                                     aria-label={`Adicionar ${product.name}`}
-                                    disabled={!canStartOrder(companyId, companies)}
+                                    disabled={!pendingOrderCompanyName.trim() && !canStartOrder(companyId, companies)}
                                     onClick={() => addToCart(product)}
                                     className="size-7 shrink-0 rounded-md p-0 text-base"
                                   >
@@ -2213,19 +2283,25 @@ function Workspace() {
                           </div>
                           <label className="mt-4 block text-sm font-semibold">
                             Cliente
-                            <select
-                              className="mt-2 w-full rounded-xl border bg-card px-3 py-3 font-normal"
-                              value={companyId}
-                              disabled={cart.length > 0}
-                              onChange={(e) => { setCompanyId(e.target.value); setActiveVisitId(null); }}
-                            >
-                              <option value="">{t("Seleccionar cliente")}</option>
-                              {activeCompanies.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name}
-                                </option>
-                              ))}
-                            </select>
+                            {pendingOrderCompanyName.trim() ? (
+                              <div className="mt-2 rounded-xl border border-app-border bg-app-shell/60 px-3 py-3 text-sm font-semibold text-app-text">
+                                {pendingOrderCompanyName.trim()}
+                              </div>
+                            ) : (
+                              <select
+                                className="mt-2 w-full rounded-xl border bg-card px-3 py-3 font-normal"
+                                value={companyId}
+                                disabled={cart.length > 0}
+                                onChange={(e) => { setCompanyId(e.target.value); setActiveVisitId(null); }}
+                              >
+                                <option value="">{t("Seleccionar cliente")}</option>
+                                {activeCompanies.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </label>
                           <div className="mt-5 flex flex-col gap-2">
                             <button
@@ -2235,7 +2311,7 @@ function Workspace() {
                               {t("Continuar a escolher produtos")}
                             </button>
                             <button
-                              disabled={busy || !cart.length || !canStartOrder(companyId, companies)}
+                              disabled={busy || !cart.length || (!pendingOrderCompanyName.trim() && !canStartOrder(companyId, companies))}
                               onClick={() => void finalizeOrder()}
                               className="rounded-xl bg-app-accent px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
                             >
@@ -2252,8 +2328,14 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="text-2xl font-bold">Rotas e Zonas</h2>
-                        <p className="text-sm text-app-muted">Organize as rotas por zonas</p>
+                        <h2 className="text-2xl font-bold">
+                          {isAdmin ? "Rotas e Zonas" : "Rotas"}
+                        </h2>
+                        <p className="text-sm text-app-muted">
+                          {isAdmin
+                            ? "Organize as rotas por zonas"
+                            : "Consulte as suas rotas diárias e paragens"}
+                        </p>
                       </div>
                       {isAdmin && (
                         <button
@@ -2265,60 +2347,62 @@ function Workspace() {
                         </button>
                       )}
                     </div>
-                    <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)]">
-                      <section className="app-card min-w-0 overflow-hidden">
-                        <h3 className="border-b border-app-border px-4 py-3 text-sm font-bold">
-                          Zonas
-                        </h3>
-                        <div className="space-y-1 p-2">
-                          {[...areaNames, "Sem zona atribuída"].map((area) => (
-                            <button
-                              key={area}
-                              onClick={() => setSelectedArea(area)}
-                              className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm transition ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
-                            >
-                              <span
-                                className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
-                              />
-                              {area}
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                      <section className="app-card overflow-hidden">
-                        <h3 className="border-b border-app-border px-4 py-3 font-bold">
-                          Zona: {selectedArea || currentArea}
-                        </h3>
-                        <div className="space-y-4 p-4">
-                          {((selectedArea || currentArea) === "Sem zona atribuída"
-                            ? [{ id: "", name: "Clientes sem zona" }]
-                            : zones.filter((zone) => zone.area === (selectedArea || currentArea))
-                          ).map((zone) => (
-                            <div key={zone.id}>
-                              <h4 className="mb-2 text-sm font-bold">{zone.name}</h4>
-                              <div className="space-y-2">
-                                {activeCompanies
-                                  .filter((company) =>
-                                    zone.id ? company.zone_id === zone.id : !company.zone_id,
-                                  )
-                                  .map((company) => (
-                                    <div
-                                      key={company.id}
-                                      className="flex items-center gap-3 text-sm"
-                                    >
-                                      <CheckCircle2 className="size-4 shrink-0 text-app-accent" />
-                                      <span>{company.short_name || company.name}</span>
-                                    </div>
-                                  ))}
+                    {isAdmin && (
+                      <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)]">
+                        <section className="app-card min-w-0 overflow-hidden">
+                          <h3 className="border-b border-app-border px-4 py-3 text-sm font-bold">
+                            Zonas
+                          </h3>
+                          <div className="space-y-1 p-2">
+                            {[...areaNames, "Sem zona atribuída"].map((area) => (
+                              <button
+                                key={area}
+                                onClick={() => setSelectedArea(area)}
+                                className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm transition ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
+                              >
+                                <span
+                                  className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
+                                />
+                                {area}
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                        <section className="app-card overflow-hidden">
+                          <h3 className="border-b border-app-border px-4 py-3 font-bold">
+                            Zona: {selectedArea || currentArea}
+                          </h3>
+                          <div className="space-y-4 p-4">
+                            {((selectedArea || currentArea) === "Sem zona atribuída"
+                              ? [{ id: "", name: "Clientes sem zona" }]
+                              : zones.filter((zone) => zone.area === (selectedArea || currentArea))
+                            ).map((zone) => (
+                              <div key={zone.id}>
+                                <h4 className="mb-2 text-sm font-bold">{zone.name}</h4>
+                                <div className="space-y-2">
+                                  {activeCompanies
+                                    .filter((company) =>
+                                      zone.id ? company.zone_id === zone.id : !company.zone_id,
+                                    )
+                                    .map((company) => (
+                                      <div
+                                        key={company.id}
+                                        className="flex items-center gap-3 text-sm"
+                                      >
+                                        <CheckCircle2 className="size-4 shrink-0 text-app-accent" />
+                                        <span>{company.short_name || company.name}</span>
+                                      </div>
+                                    ))}
+                                </div>
                               </div>
-                            </div>
-                          ))}
-                          {!activeCompanies.length && (
-                            <p className="text-sm text-app-muted">Ainda não existem clientes.</p>
-                          )}
-                        </div>
-                      </section>
-                    </div>
+                            ))}
+                            {!activeCompanies.length && (
+                              <p className="text-sm text-app-muted">Ainda não existem clientes.</p>
+                            )}
+                          </div>
+                        </section>
+                      </div>
+                    )}
                     <div className="app-card p-4">
                       <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
                         <span>{t("Data da rota")}</span>
