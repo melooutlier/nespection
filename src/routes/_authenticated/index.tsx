@@ -556,6 +556,8 @@ function Workspace() {
       toast.error(t("Adicione pelo menos um produto."));
       return;
     }
+    const completedFromVisitId = activeVisitId;
+    const currentVisitNote = visitNote.trim() || null;
     setBusy(true);
     let draftOrderId: string | null = null;
     let provisionalCompanyId: string | null = null;
@@ -577,8 +579,8 @@ function Workspace() {
           company_id: orderCompanyId,
           created_by: userId,
           status: "draft",
-          route_visit_id: activeVisitId,
-          notes: activeVisitId ? (visitNote.trim() || null) : null,
+          route_visit_id: completedFromVisitId,
+          notes: completedFromVisitId ? currentVisitNote : null,
         })
         .select()
         .single();
@@ -594,36 +596,37 @@ function Workspace() {
       }));
       const { error: itemsError } = await supabase.from("order_items").insert(rows);
       if (itemsError) throw itemsError;
-      if (activeVisitId) {
-        const { error: visitError } = await supabase
-          .from("route_visits")
-          .update({
-            status: "completed",
-            notes: visitNote.trim() || null,
-            completed_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", activeVisitId);
-        if (visitError) throw visitError;
-      }
       const { error: submitError } = await supabase
         .from("orders")
-        .update({ status: activeVisitId ? "completed" : "submitted" })
+        .update({ status: completedFromVisitId ? "completed" : "submitted" })
         .eq("id", order.id);
       if (submitError) throw submitError;
       draftOrderId = null;
       if (provisionalCompanyId) {
         setCompanies((current) => [...current, { id: provisionalCompanyId!, name: pendingOrderCompanyName.trim(), short_name: null, address: null, reference: null, zone_id: null, active: true, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } as Company].sort((a, b) => a.name.localeCompare(b.name, "pt")));
       }
-      setPendingOrderCompanyName("");
       setCart([]);
       setCompanyId("");
       setPendingOrderCompanyName("");
       setActiveVisitId(null);
       setCartOpen(false);
-      setPage("history");
-      void navigate({ search: (previous) => ({ ...previous, orderDate: orderDay(), orderStatus: "all", orderCompany: "all" }) });
-      toast.success(t("Encomenda guardada com sucesso."));
+      if (completedFromVisitId) {
+        setSelectedVisit((current) =>
+          current?.id === completedFromVisitId
+            ? { ...current, notes: currentVisitNote }
+            : (routeVisits.find((visit) => visit.id === completedFromVisitId) ?? current),
+        );
+        setPage("client");
+        toast.success(
+          t(
+            "Encomenda guardada! Se precisar, adicione anotações e clique em Marcar como Visto para finalizar.",
+          ),
+        );
+      } else {
+        setPage("history");
+        void navigate({ search: (previous) => ({ ...previous, orderDate: orderDay(), orderStatus: "all", orderCompany: "all" }) });
+        toast.success(t("Encomenda guardada com sucesso."));
+      }
       await loadData();
     } catch (error) {
       if (draftOrderId) {
@@ -631,12 +634,6 @@ function Workspace() {
       }
       if (provisionalCompanyId) {
         await supabase.from("companies").delete().eq("id", provisionalCompanyId);
-        if (activeVisitId) {
-          await supabase
-            .from("route_visits")
-            .update({ status: "in_progress", completed_at: null, updated_at: new Date().toISOString() })
-            .eq("id", activeVisitId);
-        }
       }
       toast.error(
         error instanceof Error ? error.message : "Não foi possível finalizar a encomenda.",
@@ -697,14 +694,31 @@ function Workspace() {
 
   async function saveVisitNotes() {
     if (!selectedVisit) return;
-    const { error } = await supabase
-      .from("route_visits")
-      .update({ notes: visitNote, updated_at: new Date().toISOString() })
-      .eq("id", selectedVisit.id);
-    if (error) toast.error(error.message);
-    else {
+    const trimmedNote = visitNote.trim() || null;
+    const now = new Date().toISOString();
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("route_visits")
+        .update({ notes: trimmedNote, updated_at: now })
+        .eq("id", selectedVisit.id);
+      if (error) throw error;
+      setSelectedVisit((current) =>
+        current?.id === selectedVisit.id ? { ...current, notes: trimmedNote } : current,
+      );
+      setRouteVisits((current) =>
+        current.map((item) =>
+          item.id === selectedVisit.id ? { ...item, notes: trimmedNote } : item,
+        ),
+      );
       toast.success("Anotações guardadas.");
       await loadData();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível guardar as anotações.",
+      );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -732,39 +746,73 @@ function Workspace() {
     }
     setSelectedVisit(currentVisit);
     setVisitNote(currentVisit.notes ?? "");
+    setShowNotes(false);
     setPage("client");
   }
 
   async function updateRouteVisit(visit: RouteVisit, status: RouteVisit["status"]) {
-    if (status === "completed" && !orders.some((order) => order.route_visit_id === visit.id && order.status !== "draft")) {
-      toast.error("Conclua primeiro a encomenda desta paragem.");
-      return;
-    }
     const now = new Date().toISOString();
-    const { error } = await supabase
-      .from("route_visits")
-      .update({
-        status,
-        started_at: status === "in_progress" ? (visit.started_at ?? now) : visit.started_at,
-        completed_at: status === "completed" ? now : status === "not_visited" ? now : null,
-        updated_at: now,
-      })
-      .eq("id", visit.id);
-    if (error) toast.error(error.message);
-    else {
+    const noteToSave = selectedVisit?.id === visit.id ? (visitNote.trim() || null) : visit.notes;
+    setBusy(true);
+    try {
+      const { error } = await supabase
+        .from("route_visits")
+        .update({
+          status,
+          notes: noteToSave,
+          started_at: status === "in_progress" ? (visit.started_at ?? now) : visit.started_at,
+          completed_at: status === "completed" ? (visit.completed_at ?? now) : status === "not_visited" ? now : null,
+          updated_at: now,
+        })
+        .eq("id", visit.id);
+      if (error) throw error;
+      const nextCompletedAt =
+        status === "completed"
+          ? (visit.completed_at ?? now)
+          : status === "not_visited"
+            ? now
+            : null;
+      const nextStartedAt =
+        status === "in_progress" || status === "completed"
+          ? (visit.started_at ?? now)
+          : visit.started_at;
       setSelectedVisit((current) =>
         current?.id === visit.id
           ? {
               ...current,
               status,
-              completed_at: status === "completed" || status === "not_visited" ? now : null,
-              started_at:
-                status === "in_progress" ? (current.started_at ?? now) : current.started_at,
+              notes: noteToSave,
+              completed_at: nextCompletedAt,
+              started_at: nextStartedAt,
             }
           : current,
       );
-      toast.success(t("Estado da visita actualizado."));
+      setRouteVisits((current) =>
+        current.map((item) =>
+          item.id === visit.id
+            ? {
+                ...item,
+                status,
+                notes: noteToSave,
+                completed_at: nextCompletedAt,
+                started_at: nextStartedAt,
+              }
+            : item,
+        ),
+      );
+      if (status === "completed") setShowNotes(false);
+      toast.success(
+        status === "completed"
+          ? t("Visita marcada como vista e concluída.")
+          : t("Estado da visita actualizado."),
+      );
       await loadData();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível actualizar a visita.",
+      );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1270,6 +1318,9 @@ function Workspace() {
   const navigatePage = (target: Page) => {
     setPage(target);
     setBrandMenu(null);
+    if (target === "orders") {
+      setActiveVisitId(null);
+    }
     if (target === "zones") {
       setActiveZoneArea(null);
       setActiveSubzoneId(null);
@@ -1365,7 +1416,7 @@ function Workspace() {
                   <button
                     key={item.id}
                     onClick={() => navigatePage(item.id)}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "companies") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
+                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "routes") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
                   >
                     <Icon className="size-[18px] shrink-0" />
                     <span className="min-w-0 leading-4">{t(item.label)}</span>
@@ -1787,6 +1838,16 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
+                        {activeVisitId && selectedVisit && (
+                          <button
+                            type="button"
+                            onClick={() => setPage("client")}
+                            className="app-secondary-button mb-2 min-h-8 px-3 py-1 text-xs"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                            Voltar à visita
+                          </button>
+                        )}
                         <h2 className="text-2xl font-bold">{!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}</h2>
                         <p className="text-sm text-app-muted">
                           {!companyId && !pendingOrderCompanyName
@@ -2570,7 +2631,13 @@ function Workspace() {
                                   {visit.status === "completed" ? (
                                     <span className="inline-flex items-center gap-1.5 rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
                                       <Check className="size-4" />
-                                      Encomenda concluída
+                                      {orders.some(
+                                        (order) =>
+                                          order.route_visit_id === visit.id &&
+                                          order.status !== "draft",
+                                      )
+                                        ? "Encomenda concluída"
+                                        : "Visita concluída"}
                                     </span>
                                   ) : (
                                     <button
@@ -3379,129 +3446,271 @@ function Workspace() {
                   </div>
                 )}
 
-                {page === "client" && selectedVisit && (
-                  <div className="mx-auto max-w-4xl space-y-5">
-                    <button
-                      onClick={() => navigatePage("routes")}
-                      className="text-xs text-app-muted"
-                    >
-                      ← Voltar
-                    </button>
-                    <div className="flex items-start gap-3">
-                      <Store className="mt-1 size-7 shrink-0" />
-                      <div>
-                        <h2 className="text-xl font-bold">
-                          {companies.find((company) => company.id === selectedVisit.company_id)
-                            ?.name ?? "Cliente"}
-                        </h2>
-                        <p className="mt-1 text-xs text-app-muted">
-                          {companies.find((company) => company.id === selectedVisit.company_id)
-                            ?.address ?? "Endereço não indicado"}{" "}
-                          ·{" "}
-                          {companies.find((company) => company.id === selectedVisit.company_id)
-                            ?.reference ?? "Sem referência"}
-                        </p>
+                {page === "client" && selectedVisit && (() => {
+                  const visitCompany = companies.find(
+                    (company) => company.id === selectedVisit.company_id,
+                  );
+                  const visitOrders = orders.filter(
+                    (order) => order.route_visit_id === selectedVisit.id && order.status !== "draft",
+                  );
+                  const companyVisitHistory = routeVisits.filter(
+                    (visit) => visit.company_id === selectedVisit.company_id,
+                  );
+                  const savedNote = visitNote.trim() || selectedVisit.notes?.trim() || "";
+                  const isCompleted = selectedVisit.status === "completed";
+                  return (
+                    <div className="mx-auto max-w-4xl space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => navigatePage("routes")}
+                          className="app-secondary-button min-h-9 px-3 text-xs"
+                        >
+                          <ArrowLeft className="size-3.5" />
+                          Voltar às rotas
+                        </button>
                       </div>
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      <button
-                        onClick={() => void updateRouteVisit(selectedVisit, "completed")}
-                        className="flex min-h-36 flex-col items-center justify-center rounded-xl bg-linear-to-b from-app-accent to-success p-3 text-app-active-foreground"
-                      >
-                        <Check className="mb-2 size-9" strokeWidth={3} />
-                        <span className="text-sm font-bold">
-                          Marcar
-                          <br />
-                          como Visto
-                        </span>
-                        <span className="mt-2 text-xs">
-                          {selectedVisit.completed_at
-                            ? new Date(selectedVisit.completed_at).toLocaleTimeString("pt-MZ", {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })
-                            : "Confirmar visita"}
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => setShowNotes((value) => !value)}
-                        className="flex min-h-36 flex-col items-center justify-center rounded-xl bg-app-blue p-3 text-app-active-foreground"
-                      >
-                        <Pencil className="mb-2 size-8" />
-                        <span className="text-sm font-bold">Anotações</span>
-                        <span className="mt-4 text-xs">Adicionar nota</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          setCompanyId(selectedVisit.company_id);
-                          setActiveVisitId(selectedVisit.id);
-                          navigatePage("orders");
-                        }}
-                        className="flex min-h-36 flex-col items-center justify-center rounded-xl bg-app-orange p-3 text-app-active-foreground"
-                      >
-                        <ShoppingCart className="mb-2 size-8" />
-                        <span className="text-sm font-bold">Encomendas</span>
-                        <span className="mt-4 text-xs">Iniciar pedido</span>
-                      </button>
-                    </div>
-                    <section className="app-card p-4">
-                      <h3 className="flex items-center gap-2 text-sm font-bold">
-                        <Clock3 className="size-4" />
-                        Últimas visitas
-                      </h3>
-                      <div className="mt-3 space-y-3">
-                        {routeVisits
-                          .filter((visit) => visit.company_id === selectedVisit.company_id)
-                          .map((visit) => (
+                      <section className="app-card p-5 sm:p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="flex min-w-0 items-start gap-3.5">
+                            <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-app-accent/12 text-success">
+                              <Store className="size-6" />
+                            </span>
+                            <div className="min-w-0">
+                              <h2 className="text-xl font-bold tracking-tight text-app-text sm:text-2xl">
+                                {visitCompany?.name ?? "Cliente"}
+                              </h2>
+                              <p className="mt-1 text-sm text-app-muted">
+                                {visitCompany?.address ?? "Endereço não indicado"} ·{" "}
+                                {visitCompany?.reference ?? "Sem referência"}
+                              </p>
+                              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-app-muted tabular-nums">
+                                <span
+                                  className={`font-semibold ${isCompleted ? "text-success" : "text-warning-foreground"}`}
+                                >
+                                  {routeStatus(selectedVisit.status)}
+                                </span>
+                                {visitOrders.length > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-semibold text-app-text">
+                                      {visitOrders.length}{" "}
+                                      {visitOrders.length === 1
+                                        ? "encomenda registada"
+                                        : "encomendas registadas"}
+                                    </span>
+                                  </>
+                                )}
+                                {selectedVisit.completed_at && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                      Concluída às{" "}
+                                      {new Date(selectedVisit.completed_at).toLocaleTimeString(
+                                        "pt-MZ",
+                                        {
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        },
+                                      )}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+                      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void updateRouteVisit(selectedVisit, "completed")}
+                          className={`app-card-interactive group flex min-h-40 flex-col items-center justify-center gap-3 p-5 text-center disabled:opacity-60 ${
+                            isCompleted ? "border-app-accent/60 bg-app-accent/5" : ""
+                          }`}
+                        >
+                          <span
+                            className={`grid size-13 place-items-center rounded-2xl transition-transform duration-200 group-hover:scale-105 ${
+                              isCompleted
+                                ? "bg-app-accent text-app-active-foreground"
+                                : "bg-app-accent/15 text-success"
+                            }`}
+                          >
+                            <Check className="size-6" strokeWidth={2.5} />
+                          </span>
+                          <div>
+                            <span className="block text-base font-bold text-app-text">
+                              Marcar como Visto
+                            </span>
+                            <span className="mt-1 block text-xs text-app-muted tabular-nums">
+                              {selectedVisit.completed_at
+                                ? `Finalizada às ${new Date(
+                                    selectedVisit.completed_at,
+                                  ).toLocaleTimeString("pt-MZ", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}`
+                                : "Finalizar visita ou paragem"}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowNotes((value) => !value)}
+                          className={`app-card-interactive group flex min-h-40 flex-col items-center justify-center gap-3 p-5 text-center ${
+                            showNotes ? "border-app-blue/60 bg-app-blue/5" : ""
+                          }`}
+                        >
+                          <span className="grid size-13 place-items-center rounded-2xl bg-app-blue/10 text-app-blue transition-transform duration-200 group-hover:scale-105">
+                            <Pencil className="size-6" />
+                          </span>
+                          <div>
+                            <span className="block text-base font-bold text-app-text">
+                              Anotações
+                            </span>
+                            <span className="mt-1 block text-xs text-app-muted">
+                              {savedNote ? "Editar nota guardada" : "Adicionar nota"}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompanyId(selectedVisit.company_id);
+                            setActiveVisitId(selectedVisit.id);
+                            setBrandMenu(null);
+                            setCatalogExpanded(false);
+                            setPage("orders");
+                          }}
+                          className="app-card-interactive group flex min-h-40 flex-col items-center justify-center gap-3 p-5 text-center"
+                        >
+                          <span className="grid size-13 place-items-center rounded-2xl bg-app-orange/15 text-warning-foreground transition-transform duration-200 group-hover:scale-105">
+                            <ShoppingCart className="size-6" />
+                          </span>
+                          <div>
+                            <span className="block text-base font-bold text-app-text">
+                              Encomendas
+                            </span>
+                            <span className="mt-1 block text-xs text-app-muted">
+                              {visitOrders.length > 0 ? "Fazer nova encomenda" : "Iniciar pedido"}
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                      {showNotes && (
+                        <section className="app-card p-5">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-base font-bold text-app-text">
+                              Anotação da visita
+                            </h3>
+                            <button
+                              type="button"
+                              onClick={() => setShowNotes(false)}
+                              className="text-xs font-medium text-app-muted hover:text-app-text"
+                            >
+                              Fechar
+                            </button>
+                          </div>
+                          <textarea
+                            id="visit-notes"
+                            rows={4}
+                            className="app-input mt-3"
+                            placeholder="Registe observações sobre a visita ou encomenda (ex.: cliente ausente, detalhes de entrega)..."
+                            value={visitNote}
+                            onChange={(e) => setVisitNote(e.target.value)}
+                          />
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void saveVisitNotes()}
+                              className="app-button"
+                            >
+                              Guardar anotações
+                            </button>
+                          </div>
+                        </section>
+                      )}
+                      {!showNotes && savedNote && (
+                        <section className="app-card p-4 sm:p-5">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-bold text-app-text">Anotação registada</h3>
+                            <button
+                              type="button"
+                              onClick={() => setShowNotes(true)}
+                              className="text-xs font-semibold text-app-blue hover:underline"
+                            >
+                              Editar
+                            </button>
+                          </div>
+                          <p className="mt-2 whitespace-pre-wrap text-sm text-app-muted">
+                            {savedNote}
+                          </p>
+                        </section>
+                      )}
+                      <section className="app-card p-5">
+                        <h3 className="flex items-center gap-2 text-sm font-bold text-app-text">
+                          <Clock3 className="size-4 text-app-muted" />
+                          Últimas visitas
+                        </h3>
+                        <div className="mt-3 divide-y divide-app-border">
+                          {companyVisitHistory.map((visit) => (
                             <div
                               key={visit.id}
-                              className="flex flex-wrap items-center gap-3 text-xs"
+                              className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs first:pt-1 last:pb-0"
                             >
-                              <Clock3 className="size-4 text-app-muted" />
-                              <span>
-                                {visit.completed_at || visit.started_at
-                                  ? new Date(
-                                      visit.completed_at ?? visit.started_at ?? "",
-                                    ).toLocaleString("pt-MZ", {
-                                      day: "2-digit",
-                                      month: "2-digit",
-                                      year: "numeric",
-                                      hour: "2-digit",
-                                      minute: "2-digit",
-                                    })
-                                  : "Visita planeada"}
-                              </span>
-                              <span className="rounded-full bg-app-accent/15 px-2 py-1 font-semibold text-success">
-                                {routeStatus(visit.status)}
-                              </span>
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2 text-app-muted tabular-nums">
+                                  <span>
+                                    {visit.completed_at || visit.started_at
+                                      ? new Date(
+                                          visit.completed_at ?? visit.started_at ?? "",
+                                        ).toLocaleString("pt-MZ", {
+                                          day: "2-digit",
+                                          month: "2-digit",
+                                          year: "numeric",
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })
+                                      : "Visita planeada"}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span
+                                    className={`font-semibold ${
+                                      visit.status === "completed"
+                                        ? "text-success"
+                                        : visit.status === "in_progress"
+                                          ? "text-warning-foreground"
+                                          : "text-app-text"
+                                    }`}
+                                  >
+                                    {routeStatus(visit.status)}
+                                  </span>
+                                </div>
+                                {visit.notes?.trim() && (
+                                  <p className="text-xs text-app-text">{visit.notes.trim()}</p>
+                                )}
+                              </div>
                               <button
+                                type="button"
                                 onClick={() => navigatePage("history")}
-                                className="ml-auto font-semibold text-app-blue"
+                                className="shrink-0 font-semibold text-app-blue hover:underline"
                               >
                                 Ver histórico →
                               </button>
                             </div>
                           ))}
-                      </div>
-                    </section>
-                    {showNotes && (
-                      <section className="app-card p-4">
-                        <h3 className="font-bold">Anotação da encomenda</h3>
-                        <textarea
-                          id="visit-notes"
-                          rows={5}
-                          className="app-input mt-3"
-                          placeholder="Registe observações que ficarão associadas à encomenda..."
-                          value={visitNote}
-                          onChange={(e) => setVisitNote(e.target.value)}
-                        />
-                        <button onClick={() => void saveVisitNotes()} className="app-button mt-3">
-                          Guardar anotações
-                        </button>
+                          {!companyVisitHistory.length && (
+                            <p className="py-2 text-xs text-app-muted">
+                              Ainda não existem visitas registadas para este cliente.
+                            </p>
+                          )}
+                        </div>
                       </section>
-                    )}
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
 
                 {page === "zones" &&
                   isAdmin &&
@@ -4512,56 +4721,68 @@ function Workspace() {
                       <p className="w-full text-sm text-app-muted">{t(historyDate === orderDay() ? "Encomendas do dia. As anteriores estão ocultas." : "Consulte as encomendas do período seleccionado.")}</p>
                     </div>
                     <div className="space-y-3">
-                      {reportOrders.map((order) => (
-                        <article key={order.id} data-testid={`order-${order.id}`} className="app-card p-4 sm:p-5">
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                              <p className="font-bold">
-                                {companies.find((c) => c.id === order.company_id)?.name ??
-                                  "Cliente"}
-                              </p>
-                              <p className="text-xs text-app-muted tabular-nums">
-                                {new Date(order.created_at).toLocaleString("pt-MZ")} ·{" "}
-                                {orderItems.filter((i) => i.order_id === order.id).length} produtos
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
-                                {t(order.status === "completed" ? "Concluída" : order.status === "submitted" ? "Em andamento" : order.status === "cancelled" ? "Cancelada" : order.status)}
-                              </span>
-                              {isAdmin && order.status === "submitted" && (
-                                <button className="app-button" disabled={busy}
-                                  onClick={() => void updateOrderStatus(order, "completed")}>
-                                  {t("Marcar como concluída")}
-                                </button>
-                              )}
-                              <button
-                                onClick={() => void exportOrder(order)}
-                                className="app-secondary-button min-h-9 px-3.5 text-sm"
-                              >
-                                {t("Exportar Excel")}
-                              </button>
-                            </div>
-                          </div>
-                          <div className="mt-3 divide-y">
-                            {orderItems
-                              .filter((i) => i.order_id === order.id)
-                              .map((item) => (
-                                <div
-                                  key={item.id}
-                                  className="flex justify-between gap-3 py-2 text-sm"
+                      {reportOrders.map((order) => {
+                        const linkedVisit = order.route_visit_id
+                          ? routeVisits.find((visit) => visit.id === order.route_visit_id)
+                          : undefined;
+                        const orderNotes = linkedVisit?.notes?.trim() || order.notes?.trim() || "";
+                        return (
+                          <article key={order.id} data-testid={`order-${order.id}`} className="app-card p-4 sm:p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <p className="font-bold">
+                                  {companies.find((c) => c.id === order.company_id)?.name ??
+                                    "Cliente"}
+                                </p>
+                                <p className="text-xs text-app-muted tabular-nums">
+                                  {new Date(order.created_at).toLocaleString("pt-MZ")} ·{" "}
+                                  {orderItems.filter((i) => i.order_id === order.id).length} produtos
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
+                                  {t(order.status === "completed" ? "Concluída" : order.status === "submitted" ? "Em andamento" : order.status === "cancelled" ? "Cancelada" : order.status)}
+                                </span>
+                                {isAdmin && order.status === "submitted" && (
+                                  <button className="app-button" disabled={busy}
+                                    onClick={() => void updateOrderStatus(order, "completed")}>
+                                    {t("Marcar como concluída")}
+                                  </button>
+                                )}
+                                <button
+                                  onClick={() => void exportOrder(order)}
+                                  className="app-secondary-button min-h-9 px-3.5 text-sm"
                                 >
-                                  <span>
-                                    {item.product_code} · {item.product_name}
-                                  </span>
-                                  <span className="font-semibold">
-                                    {item.quantity.toFixed(2).replace(".", ",")} {item.unit}
-                                  </span>
-                                </div>
-                              ))}
-                          </div>
-                        </article>
-                      ))}
+                                  {t("Exportar Excel")}
+                                </button>
+                              </div>
+                            </div>
+                            {orderNotes && (
+                              <div className="mt-3 rounded-lg border border-app-border bg-app-shell px-3.5 py-2.5 text-sm">
+                                <p className="text-xs font-semibold text-app-muted">Anotações</p>
+                                <p className="mt-1 whitespace-pre-wrap text-app-text">{orderNotes}</p>
+                              </div>
+                            )}
+                            <div className="mt-3 divide-y">
+                              {orderItems
+                                .filter((i) => i.order_id === order.id)
+                                .map((item) => (
+                                  <div
+                                    key={item.id}
+                                    className="flex justify-between gap-3 py-2 text-sm"
+                                  >
+                                    <span>
+                                      {item.product_code} · {item.product_name}
+                                    </span>
+                                    <span className="font-semibold tabular-nums">
+                                      {item.quantity.toFixed(2).replace(".", ",")} {item.unit}
+                                    </span>
+                                  </div>
+                                ))}
+                            </div>
+                          </article>
+                        );
+                      })}
                       {!reportOrders.length && (
                         <Empty text={t("Ainda não existem encomendas neste histórico.")} />
                       )}
