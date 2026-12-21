@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Tables } from "@/integrations/supabase/types";
+import { encodeVisitNoteWithOutcome } from "./domain-architecture";
 
 export interface SubmitOrderItemInput {
   productId: string;
@@ -108,16 +109,18 @@ export async function submitOrderOnServer(
     }
 
     const visitId = input.routeVisitId?.trim() || null;
+    let visitRow: { id: string; route_id: string; started_at: string | null; notes: string | null } | null = null;
     if (visitId) {
-      const { data: visitRow, error: visitError } = await supabaseAdmin
+      const { data: loadedVisit, error: visitError } = await supabaseAdmin
         .from("route_visits")
-        .select("id, route_id")
+        .select("id, route_id, started_at, notes")
         .eq("id", visitId)
         .maybeSingle();
 
-      if (visitError || !visitRow) {
+      if (visitError || !loadedVisit) {
         throw new Error("Paragem da rota não encontrada.");
       }
+      visitRow = loadedVisit;
 
       if (!isAdmin) {
         const { data: routeRow, error: routeError } = await supabaseAdmin
@@ -168,6 +171,23 @@ export async function submitOrderOnServer(
       .eq("id", order.id);
 
     if (finalizeStatusError) throw finalizeStatusError;
+
+    // Auto-complete the linked visit and stop without requiring a separate "Mark as seen" step.
+    if (visitId && visitRow) {
+      const now = new Date().toISOString();
+      const { error: visitCompleteError } = await supabaseAdmin
+        .from("route_visits")
+        .update({
+          status: "completed",
+          started_at: visitRow.started_at ?? now,
+          completed_at: now,
+          notes: encodeVisitNoteWithOutcome("com_encomenda", noteText ?? visitRow.notes),
+          updated_at: now,
+        })
+        .eq("id", visitId);
+
+      if (visitCompleteError) throw visitCompleteError;
+    }
 
     return {
       mode: "server",

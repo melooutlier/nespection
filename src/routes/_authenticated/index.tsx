@@ -51,6 +51,28 @@ import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 import { manageZoneFn } from "@/lib/zones.functions";
 import { deleteCompanyFn } from "@/lib/companies.functions";
+import { saveRouteStopsOrderFn } from "@/lib/routes.functions";
+import {
+  RouteStopOrderEditor,
+  RouteStopOrderList,
+  type RouteEditorStopItem,
+} from "@/components/route-stop-order-editor";
+import {
+  VisitExecutionDrawer,
+  type ActiveVisitDrawerData,
+} from "@/components/visit-execution-drawer";
+import {
+  encodeVisitNoteWithOutcome,
+  getNextPendingStop,
+  isRouteClosed,
+  parseVisitNoteOutcome,
+  routeStopStatusLabel,
+  toDbVisitStatus,
+  toRouteStopStatus,
+  visitOutcomeLabel,
+  type RouteStopStatus,
+  type VisitOutcome,
+} from "@/lib/domain-architecture";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -117,6 +139,7 @@ function Workspace() {
   const completeOrderServer = useServerFn(completeOrderFn);
   const manageZoneServer = useServerFn(manageZoneFn);
   const deleteCompanyServer = useServerFn(deleteCompanyFn);
+  const saveRouteStopsOrderServer = useServerFn(saveRouteStopsOrderFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -360,8 +383,13 @@ function Workspace() {
   const [showOrderClientForm, setShowOrderClientForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [routeDate, setRouteDate] = useState(new Date().toISOString().slice(0, 10));
+  const [routeName, setRouteName] = useState("");
+  const [routeZoneFilterId, setRouteZoneFilterId] = useState("");
   const [assignedUser, setAssignedUser] = useState("");
   const [routeCompanyIds, setRouteCompanyIds] = useState<string[]>([]);
+  const [editingOrderRouteId, setEditingOrderRouteId] = useState<string | null>(null);
+  const [editingOrderStops, setEditingOrderStops] = useState<RouteEditorStopItem[]>([]);
+  const [visitDrawerOpen, setVisitDrawerOpen] = useState(false);
   const [newCompany, setNewCompany] = useState("");
   const [newCompanyShortName, setNewCompanyShortName] = useState("");
   const [newCompanyAddress, setNewCompanyAddress] = useState("");
@@ -672,6 +700,25 @@ function Workspace() {
           .eq("id", order.id);
         if (submitError) throw submitError;
         draftOrderId = null;
+        if (completedFromVisitId) {
+          const visitNow = new Date().toISOString();
+          const existingVisit = routeVisits.find((visit) => visit.id === completedFromVisitId);
+          const encodedNote = encodeVisitNoteWithOutcome(
+            "com_encomenda",
+            currentVisitNote ?? existingVisit?.notes,
+          );
+          const { error: visitCompleteError } = await supabase
+            .from("route_visits")
+            .update({
+              status: "completed",
+              started_at: existingVisit?.started_at ?? visitNow,
+              completed_at: visitNow,
+              notes: encodedNote,
+              updated_at: visitNow,
+            })
+            .eq("id", completedFromVisitId);
+          if (visitCompleteError) throw visitCompleteError;
+        }
         if (provisionalCompanyId) {
           setCompanies((current) =>
             [
@@ -696,18 +743,39 @@ function Workspace() {
       setPendingOrderCompanyName("");
       setActiveVisitId(null);
       setCartOpen(false);
+      setVisitDrawerOpen(false);
       if (completedFromVisitId) {
-        setSelectedVisit((current) =>
-          current?.id === completedFromVisitId
-            ? { ...current, notes: currentVisitNote }
-            : (routeVisits.find((visit) => visit.id === completedFromVisitId) ?? current),
+        const visitNow = new Date().toISOString();
+        const encodedNote = encodeVisitNoteWithOutcome(
+          "com_encomenda",
+          currentVisitNote ?? routeVisits.find((visit) => visit.id === completedFromVisitId)?.notes,
         );
-        setPage("client");
-        toast.success(
-          t(
-            "Encomenda guardada! Se precisar, adicione anotações e clique em Marcar como Visto para finalizar.",
+        setRouteVisits((current) =>
+          current.map((visit) =>
+            visit.id === completedFromVisitId
+              ? {
+                  ...visit,
+                  status: "completed",
+                  started_at: visit.started_at ?? visitNow,
+                  completed_at: visitNow,
+                  notes: encodedNote,
+                }
+              : visit,
           ),
         );
+        setSelectedVisit((current) =>
+          current?.id === completedFromVisitId
+            ? {
+                ...current,
+                status: "completed",
+                started_at: current.started_at ?? visitNow,
+                completed_at: visitNow,
+                notes: encodedNote,
+              }
+            : current,
+        );
+        setPage("routes");
+        toast.success("Encomenda finalizada! Visita e paragem concluídas automaticamente.");
       } else {
         setPage("history");
         void navigate({
@@ -770,7 +838,12 @@ function Workspace() {
     try {
       const { data: route, error } = await supabase
         .from("daily_routes")
-        .insert({ route_date: routeDate, assigned_user_id: assignedUser, created_by: userId })
+        .insert({
+          route_date: routeDate,
+          assigned_user_id: assignedUser,
+          created_by: userId,
+          notes: routeName.trim() || null,
+        })
         .select()
         .single();
       if (error) throw error;
@@ -783,6 +856,9 @@ function Workspace() {
       );
       if (visitsError) throw visitsError;
       setRouteCompanyIds([]);
+      setRouteName("");
+      setRouteZoneFilterId("");
+      setShowRouteForm(false);
       toast.success(t("Rota diária atribuída."));
       await loadData();
     } catch (error) {
@@ -792,23 +868,89 @@ function Workspace() {
     }
   }
 
-  async function saveVisitNotes() {
+  function startEditingRouteOrder(routeId: string) {
+    const stops = routeVisits
+      .filter((visit) => visit.route_id === routeId)
+      .sort((a, b) => a.position - b.position)
+      .map<RouteEditorStopItem>((visit) => {
+        const company = companies.find((c) => c.id === visit.company_id);
+        const zone = company?.zone_id ? zones.find((z) => z.id === company.zone_id) : null;
+        return {
+          key: visit.id,
+          clientId: visit.company_id,
+          clientName: company?.name ?? "Cliente",
+          zoneLabel: zone ? `${zone.area} · ${zone.name}` : null,
+          address: company?.address ?? null,
+          status: toRouteStopStatus(visit.status, visit.notes),
+          rawStatus: visit.status,
+          notes: visit.notes,
+        };
+      });
+    setEditingOrderRouteId(routeId);
+    setEditingOrderStops(stops);
+  }
+
+  async function saveEditedRouteOrder() {
+    if (!editingOrderRouteId || !editingOrderStops.length) return;
+    const orderedVisitIds = editingOrderStops.map((stop) => stop.key);
+    setBusy(true);
+    try {
+      const serverResult = await saveRouteStopsOrderServer({
+        data: { routeId: editingOrderRouteId, orderedVisitIds },
+      });
+      if (serverResult.mode === "client") {
+        const now = new Date().toISOString();
+        for (let index = 0; index < orderedVisitIds.length; index += 1) {
+          const visitId = orderedVisitIds[index];
+          if (!visitId) continue;
+          const { error } = await supabase
+            .from("route_visits")
+            .update({ position: index, updated_at: now })
+            .eq("id", visitId);
+          if (error) throw error;
+        }
+      }
+      setRouteVisits((current) =>
+        current.map((visit) => {
+          const nextPos = orderedVisitIds.indexOf(visit.id);
+          return nextPos >= 0 ? { ...visit, position: nextPos } : visit;
+        }),
+      );
+      setEditingOrderRouteId(null);
+      setEditingOrderStops([]);
+      toast.success("Ordem das paragens actualizada.");
+      await loadData();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível guardar a ordem das paragens.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveVisitNotes(overrideNote?: string, overrideOutcome?: VisitOutcome | null) {
     if (!selectedVisit) return;
-    const trimmedNote = visitNote.trim() || null;
+    const parsedExisting = parseVisitNoteOutcome(selectedVisit.notes);
+    const noteText = overrideNote !== undefined ? overrideNote : visitNote;
+    const outcomeToKeep =
+      overrideOutcome !== undefined ? overrideOutcome : parsedExisting.outcome;
+    const encodedNote = encodeVisitNoteWithOutcome(outcomeToKeep, noteText);
     const now = new Date().toISOString();
     setBusy(true);
     try {
       const { error } = await supabase
         .from("route_visits")
-        .update({ notes: trimmedNote, updated_at: now })
+        .update({ notes: encodedNote, updated_at: now })
         .eq("id", selectedVisit.id);
       if (error) throw error;
+      setVisitNote(noteText.trim());
       setSelectedVisit((current) =>
-        current?.id === selectedVisit.id ? { ...current, notes: trimmedNote } : current,
+        current?.id === selectedVisit.id ? { ...current, notes: encodedNote } : current,
       );
       setRouteVisits((current) =>
         current.map((item) =>
-          item.id === selectedVisit.id ? { ...item, notes: trimmedNote } : item,
+          item.id === selectedVisit.id ? { ...item, notes: encodedNote } : item,
         ),
       );
       toast.success("Anotações guardadas.");
@@ -823,36 +965,76 @@ function Workspace() {
   }
 
   async function openRouteVisit(visit: RouteVisit) {
-    const previousStops = routeVisits.filter(
-      (item) => item.route_id === visit.route_id && item.position < visit.position,
-    );
-    if (previousStops.some((item) => item.status !== "completed")) {
-      toast.error("Conclua a paragem anterior antes de avançar para esta.");
-      return;
-    }
     let currentVisit = visit;
-    if (visit.status === "planned") {
+    if (visit.status === "planned" || visit.status === "not_visited") {
       const now = new Date().toISOString();
       const { error } = await supabase
         .from("route_visits")
-        .update({ status: "in_progress", started_at: now, updated_at: now })
+        .update({ status: "in_progress", started_at: visit.started_at ?? now, updated_at: now })
         .eq("id", visit.id);
       if (error) {
         toast.error(error.message);
         return;
       }
-      currentVisit = { ...visit, status: "in_progress", started_at: now };
-      setRouteVisits((current) => current.map((item) => item.id === visit.id ? currentVisit : item));
+      currentVisit = {
+        ...visit,
+        status: "in_progress",
+        started_at: visit.started_at ?? now,
+      };
+      setRouteVisits((current) =>
+        current.map((item) => (item.id === visit.id ? currentVisit : item)),
+      );
     }
     setSelectedVisit(currentVisit);
-    setVisitNote(currentVisit.notes ?? "");
+    setVisitNote(parseVisitNoteOutcome(currentVisit.notes).note);
     setShowNotes(false);
-    setPage("client");
+    setVisitDrawerOpen(true);
   }
 
-  async function updateRouteVisit(visit: RouteVisit, status: RouteVisit["status"]) {
+  async function handleDrawerCreateOrder(visitData: ActiveVisitDrawerData, note: string) {
+    const cleanNote = note.trim();
+    const visitRecord = routeVisits.find((item) => item.id === visitData.visitId);
+    if (visitRecord && cleanNote !== parseVisitNoteOutcome(visitRecord.notes).note) {
+      await saveVisitNotes(cleanNote, parseVisitNoteOutcome(visitRecord.notes).outcome);
+    }
+    setCart([]);
+    setPendingOrderCompanyName("");
+    setCompanyId(visitData.clientId);
+    setActiveVisitId(visitData.visitId);
+    setVisitNote(cleanNote);
+    setVisitDrawerOpen(false);
+    setPage("orders");
+  }
+
+  async function handleDrawerCompleteWithoutOrder(
+    visitId: string,
+    outcome: Exclude<VisitOutcome, "com_encomenda">,
+    note: string,
+  ) {
+    const visitRecord = routeVisits.find((item) => item.id === visitId);
+    if (!visitRecord) return;
+    const stopStatus: RouteStopStatus = outcome === "reagendar" ? "reagendada" : "ignorada";
+    const dbStatus = toDbVisitStatus(stopStatus);
+    const encodedNote = encodeVisitNoteWithOutcome(outcome, note);
+    await updateRouteVisit(visitRecord, dbStatus, encodedNote);
+    setVisitDrawerOpen(false);
+  }
+
+  async function updateRouteVisit(
+    visit: RouteVisit,
+    status: RouteVisit["status"],
+    encodedNoteOverride?: string | null,
+  ) {
     const now = new Date().toISOString();
-    const noteToSave = selectedVisit?.id === visit.id ? (visitNote.trim() || null) : visit.notes;
+    const noteToSave =
+      encodedNoteOverride !== undefined
+        ? encodedNoteOverride
+        : selectedVisit?.id === visit.id
+          ? encodeVisitNoteWithOutcome(
+              parseVisitNoteOutcome(visit.notes).outcome,
+              visitNote,
+            )
+          : visit.notes;
     setBusy(true);
     try {
       const { error } = await supabase
@@ -860,8 +1042,14 @@ function Workspace() {
         .update({
           status,
           notes: noteToSave,
-          started_at: status === "in_progress" ? (visit.started_at ?? now) : visit.started_at,
-          completed_at: status === "completed" ? (visit.completed_at ?? now) : status === "not_visited" ? now : null,
+          started_at:
+            status === "in_progress" ? (visit.started_at ?? now) : visit.started_at,
+          completed_at:
+            status === "completed"
+              ? (visit.completed_at ?? now)
+              : status === "not_visited"
+                ? now
+                : null,
           updated_at: now,
         })
         .eq("id", visit.id);
@@ -903,8 +1091,10 @@ function Workspace() {
       if (status === "completed") setShowNotes(false);
       toast.success(
         status === "completed"
-          ? t("Visita marcada como vista e concluída.")
-          : t("Estado da visita actualizado."),
+          ? "Visita concluída."
+          : status === "not_visited"
+            ? "Paragem encerrada sem encomenda."
+            : t("Estado da visita actualizado."),
       );
       await loadData();
     } catch (error) {
@@ -2819,81 +3009,33 @@ function Workspace() {
                             Voltar ao menu principal
                           </button>
                         )}
-                        <h2 className="text-2xl font-bold">
-                          {isAdmin ? "Rotas e Zonas" : "Rotas"}
-                        </h2>
+                        <h2 className="text-2xl font-bold">Rotas</h2>
                         <p className="text-sm text-app-muted">
                           {isAdmin
-                            ? "Organize as rotas por zonas"
-                            : "Consulte as suas rotas diárias e paragens"}
+                            ? "Planos de visita com ordem explícita de paragens (1..N)"
+                            : "Consulte a próxima paragem, inicie a visita e registe o desfecho"}
                         </p>
                       </div>
                       {isAdmin && (
-                        <button
-                          onClick={() => setShowRouteForm((value) => !value)}
-                          className="app-button"
-                        >
-                          <Plus className="size-4" />
-                          Criar Rota
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("zones")}
+                            className="app-secondary-button"
+                          >
+                            <MapPin className="size-4" />
+                            Gerir zonas
+                          </button>
+                          <button
+                            onClick={() => setShowRouteForm((value) => !value)}
+                            className="app-button"
+                          >
+                            <Plus className="size-4" />
+                            {showRouteForm ? "Fechar formulário" : "Criar Rota"}
+                          </button>
+                        </div>
                       )}
                     </div>
-                    {isAdmin && (
-                      <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)] lg:grid-cols-[240px_minmax(0,1fr)]">
-                        <section className="app-card min-w-0 overflow-hidden">
-                          <h3 className="border-b border-app-border px-4 py-3 text-sm font-bold">
-                            Zonas
-                          </h3>
-                          <div className="space-y-1 p-2">
-                            {[...areaNames, "Sem zona atribuída"].map((area) => (
-                              <button
-                                key={area}
-                                onClick={() => setSelectedArea(area)}
-                                className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm transition ${currentArea === area || selectedArea === area ? "bg-app-accent/12 font-semibold text-success" : "hover:bg-muted"}`}
-                              >
-                                <span
-                                  className={`h-4 w-1 rounded-full ${currentArea === area || selectedArea === area ? "bg-app-accent" : "bg-app-border"}`}
-                                />
-                                {area}
-                              </button>
-                            ))}
-                          </div>
-                        </section>
-                        <section className="app-card overflow-hidden">
-                          <h3 className="border-b border-app-border px-4 py-3 font-bold">
-                            Zona: {selectedArea || currentArea}
-                          </h3>
-                          <div className="space-y-4 p-4">
-                            {((selectedArea || currentArea) === "Sem zona atribuída"
-                              ? [{ id: "", name: "Clientes sem zona" }]
-                              : zones.filter((zone) => zone.area === (selectedArea || currentArea))
-                            ).map((zone) => (
-                              <div key={zone.id}>
-                                <h4 className="mb-2 text-sm font-bold">{zone.name}</h4>
-                                <div className="space-y-2">
-                                  {activeCompanies
-                                    .filter((company) =>
-                                      zone.id ? company.zone_id === zone.id : !company.zone_id,
-                                    )
-                                    .map((company) => (
-                                      <div
-                                        key={company.id}
-                                        className="flex items-center gap-3 text-sm"
-                                      >
-                                        <CheckCircle2 className="size-4 shrink-0 text-app-accent" />
-                                        <span>{company.short_name || company.name}</span>
-                                      </div>
-                                    ))}
-                                </div>
-                              </div>
-                            ))}
-                            {!activeCompanies.length && (
-                              <p className="text-sm text-app-muted">Ainda não existem clientes.</p>
-                            )}
-                          </div>
-                        </section>
-                      </div>
-                    )}
                     <div className="app-card p-4">
                       <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
                         <span>{t("Data da rota")}</span>
@@ -2906,94 +3048,70 @@ function Workspace() {
                       </label>
                     </div>
                     {isAdmin && showRouteForm && (
-                      <div className="app-card p-4 sm:p-5">
-                        <h3 className="font-bold">{t("Atribuir rota diária")}</h3>
-                        <div className="mt-3 grid gap-3 lg:grid-cols-2">
-                          <select
-                            className="app-select w-full py-2.5"
-                            value={assignedUser}
-                            onChange={(e) => setAssignedUser(e.target.value)}
-                          >
-                            <option value="">{t("Seleccionar responsável")}</option>
-                            {users
-                              .filter((u) => u.active && !u.isAdmin)
-                              .map((u) => (
-                                <option key={u.id} value={u.id}>
-                                  {u.username}
-                                </option>
-                              ))}
-                          </select>
-                          <p className="rounded-xl bg-app-shell px-3.5 py-2.5 text-sm text-app-muted">
-                            {t("Seleccione os clientes pela ordem em que devem ser visitados.")}
+                      <div className="app-card space-y-4 p-4 sm:p-5">
+                        <div>
+                          <h3 className="font-bold">{t("Atribuir rota diária")}</h3>
+                          <p className="text-xs text-app-muted">
+                            A zona é apenas um filtro de apoio. A ordem das paragens é definida explicitamente na lista à direita.
                           </p>
                         </div>
-                        <div className="mt-4 space-y-4">
-                          {zones.map((zone) => (
-                            <section key={zone.id} className="rounded-xl border border-app-border p-3.5">
-                              <h4 className="mb-2.5 text-sm font-bold">
-                                {zone.area} · {zone.name}
-                              </h4>
-                              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                                {activeCompanies
-                                  .filter((company) => company.zone_id === zone.id)
-                                  .map((company) => (
-                                    <label
-                                      key={company.id}
-                                      className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-app-shell p-3 text-sm transition hover:bg-muted/70"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={routeCompanyIds.includes(company.id)}
-                                        onChange={(e) =>
-                                          setRouteCompanyIds((current) =>
-                                            e.target.checked
-                                              ? [...current, company.id]
-                                              : current.filter((id) => id !== company.id),
-                                          )
-                                        }
-                                      />
-                                      <span className="truncate">{company.short_name || company.name}</span>
-                                    </label>
-                                  ))}
-                              </div>
-                            </section>
-                          ))}
-                          {activeCompanies.some((company) => !company.zone_id) && (
-                            <section className="rounded-xl border border-app-border p-3.5">
-                              <h4 className="mb-2.5 text-sm font-bold">Sem zona atribuída</h4>
-                              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                                {activeCompanies
-                                  .filter((company) => !company.zone_id)
-                                  .map((company) => (
-                                    <label
-                                      key={company.id}
-                                      className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-app-shell p-3 text-sm transition hover:bg-muted/70"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={routeCompanyIds.includes(company.id)}
-                                        onChange={(e) =>
-                                          setRouteCompanyIds((current) =>
-                                            e.target.checked
-                                              ? [...current, company.id]
-                                              : current.filter((id) => id !== company.id),
-                                          )
-                                        }
-                                      />
-                                      <span className="truncate">{company.short_name || company.name}</span>
-                                    </label>
-                                  ))}
-                              </div>
-                            </section>
-                          )}
+                        <div className="grid gap-3 md:grid-cols-2">
+                          <label className="text-xs font-semibold text-app-text">
+                            Nome do plano de visita (opcional)
+                            <input
+                              type="text"
+                              className="app-input mt-1.5 py-2"
+                              placeholder="Ex.: Baixa & Polana — Manhã"
+                              value={routeName}
+                              onChange={(e) => setRouteName(e.target.value)}
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-app-text">
+                            Vendedor responsável
+                            <select
+                              className="app-select mt-1.5 w-full py-2.5"
+                              value={assignedUser}
+                              onChange={(e) => setAssignedUser(e.target.value)}
+                            >
+                              <option value="">{t("Seleccionar responsável")}</option>
+                              {users
+                                .filter((u) => u.active && !u.isAdmin)
+                                .map((u) => (
+                                  <option key={u.id} value={u.id}>
+                                    {u.username}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
                         </div>
-                        <button
-                          disabled={busy}
-                          onClick={() => void createRoute()}
-                          className="app-button mt-4"
-                        >
-                          {t("Guardar rota")}
-                        </button>
+                        <RouteStopOrderEditor
+                          clients={activeCompanies}
+                          zones={zones.filter((zone) => zone.active)}
+                          selectedClientIds={routeCompanyIds}
+                          onChangeSelectedClientIds={setRouteCompanyIds}
+                          zoneFilterId={routeZoneFilterId}
+                          onChangeZoneFilterId={setRouteZoneFilterId}
+                        />
+                        <div className="flex flex-wrap justify-end gap-2 border-t border-app-border pt-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowRouteForm(false);
+                              setRouteCompanyIds([]);
+                              setRouteName("");
+                            }}
+                            className="app-secondary-button"
+                          >
+                            {t("Cancelar")}
+                          </button>
+                          <button
+                            disabled={busy || !assignedUser || !routeCompanyIds.length}
+                            onClick={() => void createRoute()}
+                            className="app-button disabled:opacity-50"
+                          >
+                            Publicar rota ({routeCompanyIds.length})
+                          </button>
+                        </div>
                       </div>
                     )}
                     {routes
@@ -3001,87 +3119,195 @@ function Workspace() {
                         (r) =>
                           r.route_date === routeDate && (isAdmin || r.assigned_user_id === userId),
                       )
-                      .map((route) => (
-                        <div key={route.id} className="app-card p-4 sm:p-5">
-                          <div className="flex flex-wrap justify-between gap-2">
-                            <div>
-                              <h3 className="font-bold">Rota de {route.route_date}</h3>
-                              <span className="text-xs text-app-muted">
-                                Responsável:{" "}
-                                {users.find((u) => u.id === route.assigned_user_id)?.username ??
-                                  (route.assigned_user_id === userId
-                                    ? username
-                                    : "Utilizador atribuído")}
-                              </span>
-                            </div>
-                            {(() => {
-                              const stops = routeVisits.filter((visit) => visit.route_id === route.id);
-                              const closed = stops.length > 0 && stops.every((visit) => visit.status === "completed");
-                              return (
-                                <span className={`h-fit rounded-full px-3 py-1 text-xs font-bold ${closed ? "bg-app-accent/15 text-success" : "bg-app-orange/15 text-warning-foreground"}`}>
-                                  {closed ? "Rota encerrada" : "Rota em andamento"}
-                                </span>
-                              );
-                            })()}
-                          </div>
-                          <div className="mt-4 space-y-3">
-                            {routeVisits
-                              .filter((v) => v.route_id === route.id)
-                              .sort((a, b) => a.position - b.position)
-                              .map((visit, index) => (
-                                <div
-                                  key={visit.id}
-                                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"
-                                >
-                                  <div>
-                                    <p className="text-xs text-app-muted">Paragem {index + 1}</p>
-                                    <p className="font-semibold">
-                                      {companies.find((c) => c.id === visit.company_id)?.name ??
-                                        "Cliente"}
-                                    </p>
-                                    <p className="text-xs text-app-muted">
-                                      {t(routeStatus(visit.status))} ·{" "}
-                                      {zones.find(
-                                        (zone) =>
-                                          zone.id ===
-                                          companies.find(
-                                            (company) => company.id === visit.company_id,
-                                          )?.zone_id,
-                                      )?.area ?? "Sem zona"}{" "}
-                                      /{" "}
-                                      {zones.find(
-                                        (zone) =>
-                                          zone.id ===
-                                          companies.find(
-                                            (company) => company.id === visit.company_id,
-                                          )?.zone_id,
-                                      )?.name ?? ""}
-                                    </p>
-                                  </div>
-                                  {visit.status === "completed" ? (
-                                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-app-accent/10 px-3 py-2 text-sm font-semibold text-success">
-                                      <Check className="size-4" />
-                                      {orders.some(
-                                        (order) =>
-                                          order.route_visit_id === visit.id &&
-                                          order.status !== "draft",
-                                      )
-                                        ? "Encomenda concluída"
-                                        : "Visita concluída"}
-                                    </span>
+                      .map((route) => {
+                        const stops = routeVisits
+                          .filter((visit) => visit.route_id === route.id)
+                          .sort((a, b) => a.position - b.position);
+                        const closed = isRouteClosed(stops);
+                        const nextStop = getNextPendingStop(stops);
+                        const isEditingOrder = editingOrderRouteId === route.id;
+                        const completedCount = stops.filter(
+                          (stop) => toRouteStopStatus(stop.status, stop.notes) === "concluida",
+                        ).length;
+
+                        return (
+                          <div key={route.id} className="app-card p-4 sm:p-5">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="text-base font-bold">
+                                    {route.notes?.trim() || `Rota de ${route.route_date}`}
+                                  </h3>
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${closed ? "bg-app-accent/15 text-success" : "bg-app-orange/15 text-warning-foreground"}`}
+                                  >
+                                    {closed ? "Rota encerrada" : "Em execução"}
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs text-app-muted tabular-nums">
+                                  {route.route_date} · Responsável:{" "}
+                                  {users.find((u) => u.id === route.assigned_user_id)?.username ??
+                                    (route.assigned_user_id === userId
+                                      ? username
+                                      : "Utilizador atribuído")}{" "}
+                                  · {completedCount}/{stops.length} concluídas
+                                </p>
+                              </div>
+                              {isAdmin && stops.length > 1 && (
+                                <div className="flex items-center gap-2">
+                                  {isEditingOrder ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          setEditingOrderRouteId(null);
+                                          setEditingOrderStops([]);
+                                        }}
+                                        className="app-secondary-button min-h-9 px-3 text-xs"
+                                      >
+                                        {t("Cancelar")}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void saveEditedRouteOrder()}
+                                        className="app-button min-h-9 px-3 text-xs"
+                                      >
+                                        Guardar ordem
+                                      </button>
+                                    </>
                                   ) : (
                                     <button
-                                      onClick={() => void openRouteVisit(visit)}
-                                      className="app-secondary-button min-h-9 px-3.5 text-sm"
+                                      type="button"
+                                      onClick={() => startEditingRouteOrder(route.id)}
+                                      className="app-secondary-button min-h-9 px-3 text-xs"
                                     >
-                                      Abrir paragem
+                                      Editar ordem
                                     </button>
                                   )}
                                 </div>
-                              ))}
+                              )}
+                            </div>
+
+                            {isEditingOrder ? (
+                              <div className="mt-4 space-y-2">
+                                <p className="text-xs text-app-muted">
+                                  Use Subir/Descer ou arraste para reordenar. Paragens já concluídas ficam bloqueadas.
+                                </p>
+                                <RouteStopOrderList
+                                  stops={editingOrderStops}
+                                  onChange={setEditingOrderStops}
+                                  allowRemove={false}
+                                />
+                              </div>
+                            ) : (
+                              <div className="mt-4 space-y-2.5">
+                                {stops.map((visit, index) => {
+                                  const company = companies.find((c) => c.id === visit.company_id);
+                                  const zone = company?.zone_id
+                                    ? zones.find((z) => z.id === company.zone_id)
+                                    : null;
+                                  const stopStatus = toRouteStopStatus(visit.status, visit.notes);
+                                  const { outcome, note } = parseVisitNoteOutcome(visit.notes);
+                                  const isNext = !closed && nextStop?.id === visit.id;
+                                  const hasOrder = orders.some(
+                                    (order) =>
+                                      order.route_visit_id === visit.id && order.status !== "draft",
+                                  );
+
+                                  return (
+                                    <div
+                                      key={visit.id}
+                                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                                        isNext
+                                          ? "border-app-accent/60 bg-app-accent/[0.04]"
+                                          : "border-app-border bg-card"
+                                      }`}
+                                    >
+                                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                                        <span
+                                          className={`mt-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 text-xs font-bold tabular-nums ${
+                                            stopStatus === "concluida"
+                                              ? "bg-emerald-600 text-white"
+                                              : isNext
+                                                ? "bg-app-accent text-app-active-foreground"
+                                                : "bg-slate-900 text-white"
+                                          }`}
+                                        >
+                                          {index + 1}
+                                        </span>
+                                        <div className="min-w-0">
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <p className="truncate font-semibold text-app-text">
+                                              {company?.name ?? "Cliente"}
+                                            </p>
+                                            {isNext && (
+                                              <span className="rounded-md bg-app-accent/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+                                                Próxima paragem
+                                              </span>
+                                            )}
+                                            <span
+                                              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                                stopStatus === "concluida"
+                                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                                  : stopStatus === "em_curso"
+                                                    ? "border-sky-200 bg-sky-50 text-sky-700"
+                                                    : stopStatus === "reagendada"
+                                                      ? "border-amber-200 bg-amber-50 text-amber-700"
+                                                      : stopStatus === "ignorada"
+                                                        ? "border-slate-200 bg-slate-100 text-slate-600"
+                                                        : "border-slate-200 bg-slate-50 text-slate-700"
+                                              }`}
+                                            >
+                                              {routeStopStatusLabel(stopStatus)}
+                                            </span>
+                                          </div>
+                                          <p className="mt-0.5 text-xs text-app-muted">
+                                            {zone ? `${zone.area} / ${zone.name}` : "Sem zona"}
+                                            {outcome ? ` · ${visitOutcomeLabel(outcome)}` : ""}
+                                            {hasOrder ? " · Com encomenda" : ""}
+                                          </p>
+                                          {note ? (
+                                            <p className="mt-1 truncate text-xs text-slate-500">
+                                              Nota: {note}
+                                            </p>
+                                          ) : null}
+                                        </div>
+                                      </div>
+
+                                      {stopStatus === "concluida" ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void openRouteVisit(visit)}
+                                          className="inline-flex items-center gap-1.5 rounded-lg bg-app-accent/10 px-3 py-2 text-xs font-semibold text-success transition hover:bg-app-accent/20"
+                                        >
+                                          <Check className="size-3.5" />
+                                          Ver visita
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => void openRouteVisit(visit)}
+                                          className={
+                                            isNext
+                                              ? "app-button min-h-9 px-3.5 text-xs"
+                                              : "app-secondary-button min-h-9 px-3.5 text-xs"
+                                          }
+                                        >
+                                          {stopStatus === "em_curso"
+                                            ? "Continuar visita"
+                                            : "Iniciar visita"}
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     {!routes.some(
                       (r) =>
                         r.route_date === routeDate && (isAdmin || r.assigned_user_id === userId),
@@ -5608,7 +5834,42 @@ function Workspace() {
                                     colSpan={5}
                                     className="px-5 py-12 text-center text-sm text-app-muted"
                                   >
-                                    {t("Ainda não existem encomendas neste histórico.")}
+                                    <p>{t("Ainda não existem encomendas neste histórico.")}</p>
+                                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReportPage(1);
+                                          void navigate({
+                                            search: (previous) => ({
+                                              ...previous,
+                                              orderDate: "",
+                                            }),
+                                          });
+                                        }}
+                                        className="app-secondary-button min-h-9 px-3.5 text-xs"
+                                      >
+                                        Mostrar anteriores
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReportIdSearch("");
+                                          setReportPage(1);
+                                          void navigate({
+                                            search: (previous) => ({
+                                              ...previous,
+                                              orderDate: orderDay(),
+                                              orderStatus: "all",
+                                              orderCompany: "all",
+                                            }),
+                                          });
+                                        }}
+                                        className="app-button min-h-9 px-3.5 text-xs"
+                                      >
+                                        Limpar filtros
+                                      </button>
+                                    </div>
                                   </td>
                                 </tr>
                               )}
@@ -5765,6 +6026,48 @@ function Workspace() {
           </section>
         </div>
       )}
+      <VisitExecutionDrawer
+        open={visitDrawerOpen && Boolean(selectedVisit)}
+        visit={
+          selectedVisit
+            ? (() => {
+                const company = companies.find((c) => c.id === selectedVisit.company_id);
+                const zone = company?.zone_id
+                  ? zones.find((z) => z.id === company.zone_id)
+                  : null;
+                const sameRouteStops = routeVisits
+                  .filter((v) => v.route_id === selectedVisit.route_id)
+                  .sort((a, b) => a.position - b.position);
+                const stopIndex = sameRouteStops.findIndex((v) => v.id === selectedVisit.id);
+                const linkedOrdersCount = orders.filter(
+                  (o) => o.route_visit_id === selectedVisit.id && o.status !== "draft",
+                ).length;
+                return {
+                  visitId: selectedVisit.id,
+                  routeId: selectedVisit.route_id,
+                  stopNumber: stopIndex >= 0 ? stopIndex + 1 : selectedVisit.position + 1,
+                  clientId: selectedVisit.company_id,
+                  clientName: company?.name ?? "Cliente",
+                  clientAddress: company?.address ?? null,
+                  clientReference: company?.reference ?? null,
+                  zoneLabel: zone ? `${zone.area} · ${zone.name}` : null,
+                  stopStatus: toRouteStopStatus(selectedVisit.status, selectedVisit.notes),
+                  rawNotes: selectedVisit.notes,
+                  checkinAt: selectedVisit.started_at,
+                  checkoutAt: selectedVisit.completed_at,
+                  linkedOrdersCount,
+                } satisfies ActiveVisitDrawerData;
+              })()
+            : null
+        }
+        busy={busy}
+        onClose={() => setVisitDrawerOpen(false)}
+        onSaveNote={async (_visitId, note, outcome) => {
+          await saveVisitNotes(note, outcome);
+        }}
+        onCreateOrder={handleDrawerCreateOrder}
+        onCompleteWithoutOrder={handleDrawerCompleteWithoutOrder}
+      />
     </main>
   );
 }
