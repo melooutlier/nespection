@@ -6,7 +6,9 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   Clock3,
+  Download,
   Eye,
   Home,
   LogOut,
@@ -131,6 +133,8 @@ function Workspace() {
   const [activeSubzoneId, setActiveSubzoneId] = useState<string | null>(null);
   const [subzoneClientSearch, setSubzoneClientSearch] = useState("");
   const [activeReportOrderId, setActiveReportOrderId] = useState<string | null>(null);
+  const [reportIdSearch, setReportIdSearch] = useState("");
+  const [reportPage, setReportPage] = useState(1);
   const [showRouteForm, setShowRouteForm] = useState(false);
   const [brandMenu, setBrandMenu] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
@@ -1601,6 +1605,8 @@ function Workspace() {
     }
     if (target === "history" || page === "history") {
       setActiveReportOrderId(null);
+      setReportIdSearch("");
+      setReportPage(1);
     }
     if (!["products", "brands", "categories"].includes(target)) setCatalogExpanded(false);
     if (window.innerWidth < 768) setSidebarOpen(false);
@@ -5127,6 +5133,19 @@ function Workspace() {
                         : status === "cancelled"
                           ? "text-destructive"
                           : "text-app-muted";
+                  const chronologicalIds = new Map<string, string>();
+                  [...visibleOrders]
+                    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+                    .forEach((order, index) => {
+                      chronologicalIds.set(order.id, `#${1001 + index}`);
+                    });
+                  const getOrderDisplayId = (order: Order) =>
+                    chronologicalIds.get(order.id) ?? `#${order.id.slice(0, 4).toUpperCase()}`;
+                  const formatMzn = (value: number) =>
+                    `${value.toLocaleString("pt-MZ", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })} MT`;
 
                   if (activeReportOrder) {
                     const reportCompany = companies.find(
@@ -5195,6 +5214,10 @@ function Workspace() {
                                 </p>
                               )}
                               <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-app-muted tabular-nums">
+                                <span className="font-semibold text-app-text">
+                                  {getOrderDisplayId(activeReportOrder)}
+                                </span>
+                                <span aria-hidden="true">·</span>
                                 <span>
                                   {new Date(activeReportOrder.created_at).toLocaleString("pt-MZ")}
                                 </span>
@@ -5313,7 +5336,7 @@ function Workspace() {
                                       Total
                                     </td>
                                     <td className="border-t border-app-border px-5 py-3 text-right text-sm font-bold text-app-text tabular-nums sm:px-6">
-                                      {orderTotal.toFixed(2).replace(".", ",")}
+                                      {formatMzn(orderTotal)}
                                     </td>
                                   </tr>
                                 </tfoot>
@@ -5324,6 +5347,61 @@ function Workspace() {
                       </div>
                     );
                   }
+
+                  const getOrderTotal = (orderId: string) => {
+                    const items = orderItems.filter((item) => item.order_id === orderId);
+                    return items.reduce((sum, item) => {
+                      const product = item.product_id
+                        ? products.find((entry) => entry.id === item.product_id)
+                        : undefined;
+                      const unitPrice = Number(product?.price ?? 0);
+                      return sum + unitPrice * item.quantity;
+                    }, 0);
+                  };
+                  const reportIdQuery = reportIdSearch.trim().toLowerCase();
+                  const filteredReportOrders = reportIdQuery
+                    ? reportOrders.filter((order) => {
+                        const displayId = getOrderDisplayId(order).toLowerCase();
+                        return (
+                          displayId.includes(reportIdQuery) ||
+                          displayId.replace("#", "").includes(reportIdQuery) ||
+                          order.id.toLowerCase().includes(reportIdQuery)
+                        );
+                      })
+                    : reportOrders;
+                  const reportPageSize = 10;
+                  const totalReportPages = Math.max(
+                    1,
+                    Math.ceil(filteredReportOrders.length / reportPageSize),
+                  );
+                  const currentReportPage = Math.min(reportPage, totalReportPages);
+                  const reportStartIndex = (currentReportPage - 1) * reportPageSize;
+                  const pagedReportOrders = filteredReportOrders.slice(
+                    reportStartIndex,
+                    reportStartIndex + reportPageSize,
+                  );
+                  const exportFilteredOrders = () => {
+                    if (!filteredReportOrders.length) return;
+                    const allItems = filteredReportOrders.flatMap((order) =>
+                      orderItems.filter((item) => item.order_id === order.id),
+                    );
+                    const rows = buildOrderExportRows({ items: allItems, products });
+                    const blob = buildXlsx(rows);
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `Relatorio-Encomendas-${historyDate || "historico"}.xlsx`;
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  };
+                  const reportBadgeClass = (status: string) =>
+                    status === "completed"
+                      ? "bg-app-accent/15 text-success"
+                      : status === "submitted"
+                        ? "bg-app-orange/15 text-warning-foreground"
+                        : status === "cancelled"
+                          ? "bg-destructive/10 text-destructive"
+                          : "bg-muted text-app-muted";
 
                   return (
                     <div className="space-y-5">
@@ -5339,8 +5417,10 @@ function Workspace() {
                               Voltar ao menu principal
                             </button>
                           )}
-                          <h2 className="text-2xl font-bold">{t("Relatórios de Encomendas")}</h2>
-                          <p className="text-sm text-app-muted">
+                          <h2 className="text-2xl font-bold tracking-tight text-app-text">
+                            {t("Relatórios de Encomendas")}
+                          </h2>
+                          <p className="mt-0.5 text-sm text-app-muted">
                             {t(
                               isAdmin
                                 ? "Consulte todas as encomendas do sistema."
@@ -5348,58 +5428,50 @@ function Workspace() {
                             )}
                           </p>
                         </div>
-                        <select
-                          className="app-select w-full py-2.5 sm:w-auto"
-                          value={historyFilter}
-                          aria-label={t("Filtrar por cliente")}
-                          onChange={(e) =>
-                            void navigate({
-                              search: (previous) => ({
-                                ...previous,
-                                orderCompany: e.target.value,
-                              }),
-                            })
-                          }
+                        <button
+                          type="button"
+                          disabled={!filteredReportOrders.length}
+                          onClick={exportFilteredOrders}
+                          className="app-secondary-button min-h-10 gap-2 px-4 text-sm"
                         >
-                          <option value="all">{t("Todos os clientes")}</option>
-                          {companies.map((company) => (
-                            <option key={company.id} value={company.id}>
-                              {company.name}
-                            </option>
-                          ))}
-                        </select>
+                          <Download className="size-4" />
+                          <span>Exportar</span>
+                        </button>
                       </div>
+
                       <div className="app-card flex flex-wrap items-end gap-3 p-4">
-                        <label className="min-w-[160px] flex-1 text-sm font-semibold sm:flex-none">
+                        <label className="min-w-[155px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
                           {t("Data das encomendas")}
                           <input
                             type="date"
-                            className="app-input mt-1 block"
+                            className="app-input mt-1.5 block py-2"
                             value={historyDate}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              setReportPage(1);
                               void navigate({
                                 search: (previous) => ({
                                   ...previous,
                                   orderDate: e.target.value,
                                 }),
-                              })
-                            }
+                              });
+                            }}
                           />
                         </label>
-                        <label className="min-w-[160px] flex-1 text-sm font-semibold sm:flex-none">
+                        <label className="min-w-[155px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
                           {t("Estado das encomendas")}
                           <select
                             aria-label={t("Estado das encomendas")}
-                            className="app-select mt-1 block w-full py-2.5"
+                            className="app-select mt-1.5 block w-full py-2.5"
                             value={historyStatus}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              setReportPage(1);
                               void navigate({
                                 search: (previous) => ({
                                   ...previous,
                                   orderStatus: e.target.value,
                                 }),
-                              })
-                            }
+                              });
+                            }}
                           >
                             <option value="all">{t("Todos os estados")}</option>
                             <option value="submitted">{t("Em andamento")}</option>
@@ -5407,115 +5479,189 @@ function Workspace() {
                             <option value="cancelled">{t("Canceladas")}</option>
                           </select>
                         </label>
+                        <label className="min-w-[160px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
+                          Cliente
+                          <select
+                            className="app-select mt-1.5 block w-full py-2.5"
+                            value={historyFilter}
+                            aria-label={t("Filtrar por cliente")}
+                            onChange={(e) => {
+                              setReportPage(1);
+                              void navigate({
+                                search: (previous) => ({
+                                  ...previous,
+                                  orderCompany: e.target.value,
+                                }),
+                              });
+                            }}
+                          >
+                            <option value="all">{t("Todos os clientes")}</option>
+                            {companies.map((company) => (
+                              <option key={company.id} value={company.id}>
+                                {company.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="min-w-[130px] flex-1 text-xs font-semibold text-app-text sm:flex-none sm:w-36">
+                          Pesquisa por ID
+                          <input
+                            type="search"
+                            placeholder="#1001"
+                            className="app-input mt-1.5 block py-2"
+                            value={reportIdSearch}
+                            onChange={(e) => {
+                              setReportIdSearch(e.target.value);
+                              setReportPage(1);
+                            }}
+                          />
+                        </label>
                         <button
-                          className="app-button"
-                          onClick={() =>
+                          type="button"
+                          className="app-button min-h-[42px] px-4 text-sm"
+                          onClick={() => {
+                            setReportPage(1);
                             void navigate({
                               search: (previous) => ({ ...previous, orderDate: orderDay() }),
-                            })
-                          }
+                            });
+                          }}
                         >
                           {t("Hoje")}
                         </button>
                         <button
-                          className="app-secondary-button"
-                          onClick={() =>
+                          type="button"
+                          className="app-secondary-button min-h-[42px] px-4 text-sm"
+                          onClick={() => {
+                            setReportPage(1);
                             void navigate({
                               search: (previous) => ({ ...previous, orderDate: "" }),
-                            })
-                          }
+                            });
+                          }}
                         >
-                          {t("Mostrar encomendas anteriores")}
+                          Mostrar anteriores
                         </button>
-                        <p className="w-full text-sm text-app-muted">
-                          {t(
-                            historyDate === orderDay()
-                              ? "Encomendas do dia. As anteriores estão ocultas."
-                              : "Consulte as encomendas do período seleccionado.",
-                          )}
-                        </p>
+                        <button
+                          type="button"
+                          className="min-h-[42px] px-2.5 text-sm font-medium text-app-muted transition hover:text-app-text"
+                          onClick={() => {
+                            setReportIdSearch("");
+                            setReportPage(1);
+                            void navigate({
+                              search: (previous) => ({
+                                ...previous,
+                                orderDate: orderDay(),
+                                orderStatus: "all",
+                                orderCompany: "all",
+                              }),
+                            });
+                          }}
+                        >
+                          Limpar
+                        </button>
                       </div>
-                      <div className="space-y-3">
-                        {reportOrders.map((order) => {
-                          const linkedVisit = order.route_visit_id
-                            ? routeVisits.find((visit) => visit.id === order.route_visit_id)
-                            : undefined;
-                          const hasNotes = Boolean(
-                            linkedVisit?.notes?.trim() || order.notes?.trim(),
-                          );
-                          const companyName =
-                            companies.find((c) => c.id === order.company_id)?.name ?? "Cliente";
-                          const itemCount = orderItems.filter(
-                            (i) => i.order_id === order.id,
-                          ).length;
-                          return (
-                            <article
-                              key={order.id}
-                              data-testid={`order-${order.id}`}
-                              className="app-card flex flex-wrap items-center justify-between gap-3 p-4 sm:px-5"
-                            >
-                              <div className="flex min-w-0 items-center gap-3.5">
-                                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-app-accent/12 text-success">
-                                  <ClipboardList className="size-5" />
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="truncate font-bold text-app-text">{companyName}</p>
-                                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-app-muted tabular-nums">
-                                    <span>{new Date(order.created_at).toLocaleString("pt-MZ")}</span>
-                                    <span aria-hidden="true">·</span>
-                                    <span>
-                                      {itemCount} {itemCount === 1 ? "produto" : "produtos"}
-                                    </span>
-                                    <span aria-hidden="true">·</span>
-                                    <span
-                                      className={`font-semibold ${reportStatusClass(order.status)}`}
-                                    >
-                                      {reportStatusText(order.status)}
-                                    </span>
-                                    {hasNotes && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <span>Com anotações</span>
-                                      </>
-                                    )}
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  aria-label={`Ver relatório de ${companyName}`}
-                                  title="Ver relatório"
-                                  onClick={() => setActiveReportOrderId(order.id)}
-                                  className="app-secondary-button min-h-9 gap-1.5 px-3 text-xs text-app-blue"
-                                >
-                                  <Eye className="size-4" />
-                                  <span>Ver</span>
-                                </button>
-                                {!isAdmin && order.status === "submitted" && (
-                                  <button
-                                    type="button"
-                                    className="app-button min-h-9 px-3 text-xs"
-                                    disabled={busy}
-                                    onClick={() => void updateOrderStatus(order, "completed")}
+
+                      <div className="app-card overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                            <thead className="border-b border-app-border bg-app-shell/40 text-xs font-semibold text-app-muted">
+                              <tr>
+                                <th className="px-5 py-3.5">ID</th>
+                                <th className="px-4 py-3.5">Cliente</th>
+                                <th className="px-4 py-3.5">Estado</th>
+                                <th className="px-4 py-3.5 text-right">Total</th>
+                                <th className="px-5 py-3.5 text-center">Ações</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-app-border">
+                              {pagedReportOrders.map((order) => {
+                                const companyName =
+                                  companies.find((c) => c.id === order.company_id)?.name ??
+                                  "Cliente";
+                                const displayId = getOrderDisplayId(order);
+                                const total = getOrderTotal(order.id);
+                                return (
+                                  <tr
+                                    key={order.id}
+                                    data-testid={`order-${order.id}`}
+                                    className="transition-colors hover:bg-muted/30"
                                   >
-                                    {t("Marcar como concluída")}
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => void exportOrder(order)}
-                                  className="app-secondary-button min-h-9 px-3 text-xs"
-                                >
-                                  {t("Exportar Excel")}
-                                </button>
-                              </div>
-                            </article>
-                          );
-                        })}
-                        {!reportOrders.length && (
-                          <Empty text={t("Ainda não existem encomendas neste histórico.")} />
-                        )}
+                                    <td className="px-5 py-4 font-medium text-app-text tabular-nums">
+                                      {displayId}
+                                    </td>
+                                    <td className="px-4 py-4 font-medium text-app-text">
+                                      {companyName}
+                                    </td>
+                                    <td className="px-4 py-4">
+                                      <span
+                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${reportBadgeClass(order.status)}`}
+                                      >
+                                        {reportStatusText(order.status)}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
+                                      {formatMzn(total)}
+                                    </td>
+                                    <td className="px-5 py-3 text-center">
+                                      <button
+                                        type="button"
+                                        aria-label={`Ver relatório ${displayId} de ${companyName}`}
+                                        title="Ver relatório"
+                                        onClick={() => setActiveReportOrderId(order.id)}
+                                        className="inline-grid size-9 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text"
+                                      >
+                                        <Eye className="size-4" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              {!pagedReportOrders.length && (
+                                <tr>
+                                  <td
+                                    colSpan={5}
+                                    className="px-5 py-12 text-center text-sm text-app-muted"
+                                  >
+                                    {t("Ainda não existem encomendas neste histórico.")}
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-app-border px-5 py-3 text-xs text-app-muted tabular-nums">
+                          <span>
+                            {filteredReportOrders.length > 0
+                              ? `A mostrar ${reportStartIndex + 1}–${Math.min(
+                                  reportStartIndex + reportPageSize,
+                                  filteredReportOrders.length,
+                                )} de ${filteredReportOrders.length} ${filteredReportOrders.length === 1 ? "encomenda" : "encomendas"}`
+                              : "A mostrar 0 encomendas"}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Página anterior"
+                              disabled={currentReportPage <= 1}
+                              onClick={() =>
+                                setReportPage((value) => Math.max(1, value - 1))
+                              }
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text disabled:opacity-40 disabled:hover:bg-transparent"
+                            >
+                              <ChevronLeft className="size-4" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Próxima página"
+                              disabled={currentReportPage >= totalReportPages}
+                              onClick={() =>
+                                setReportPage((value) => Math.min(totalReportPages, value + 1))
+                              }
+                              className="grid size-8 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text disabled:opacity-40 disabled:hover:bg-transparent"
+                            >
+                              <ChevronRight className="size-4" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
