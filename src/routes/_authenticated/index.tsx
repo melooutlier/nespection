@@ -48,6 +48,7 @@ import { RestoreProductImagesButton } from "@/components/restore-product-images-
 import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 import { manageZoneFn } from "@/lib/zones.functions";
+import { deleteCompanyFn } from "@/lib/companies.functions";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -113,6 +114,7 @@ function Workspace() {
   const submitOrderServer = useServerFn(submitOrderFn);
   const completeOrderServer = useServerFn(completeOrderFn);
   const manageZoneServer = useServerFn(manageZoneFn);
+  const deleteCompanyServer = useServerFn(deleteCompanyFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -372,7 +374,11 @@ function Workspace() {
   const [editedCompanyReference, setEditedCompanyReference] = useState("");
   const [editedCompanyZone, setEditedCompanyZone] = useState("");
   const [showCompanyForm, setShowCompanyForm] = useState(false);
-  const [companyPage, setCompanyPage] = useState(1);
+  const [companyDeleteTarget, setCompanyDeleteTarget] = useState<{
+    company: Company;
+    orderCount: number;
+    visitCount: number;
+  } | null>(null);
   const [newBrand, setNewBrand] = useState("");
   const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
   const [newCategory, setNewCategory] = useState("");
@@ -1097,25 +1103,102 @@ function Workspace() {
   }
 
   async function deleteCompany(company: Company) {
+    const localOrders = orders.filter((order) => order.company_id === company.id);
+    const localVisits = routeVisits.filter((visit) => visit.company_id === company.id);
+    if (localOrders.length > 0 || localVisits.length > 0) {
+      setCompanyDeleteTarget({
+        company,
+        orderCount: localOrders.length,
+        visitCount: localVisits.length,
+      });
+      return;
+    }
+
     setConfirmation({
       message:
         'Tem a certeza de que pretende eliminar o cliente "' +
         company.name +
         '"? Esta acção não pode ser desfeita.',
       action: async () => {
-        const { error } = await supabase.from("companies").delete().eq("id", company.id);
-        if (error)
-          toast.error(
-            error.message.includes("companies") || error.code === "23503"
-              ? "Não é possível eliminar este cliente porque já está associado a encomendas ou rotas. Pode desactivá-lo."
-              : error.message,
-          );
-        else {
+        setBusy(true);
+        try {
+          const serverResult = await deleteCompanyServer({
+            data: { id: company.id, cascade: false },
+          });
+          if (serverResult.mode === "server") {
+            if (!serverResult.deleted) {
+              setCompanyDeleteTarget({
+                company,
+                orderCount: serverResult.orderCount,
+                visitCount: serverResult.visitCount,
+              });
+              return;
+            }
+          } else {
+            const { error } = await supabase.from("companies").delete().eq("id", company.id);
+            if (error) {
+              if (error.code === "23503") {
+                setCompanyDeleteTarget({
+                  company,
+                  orderCount: localOrders.length,
+                  visitCount: localVisits.length,
+                });
+                return;
+              }
+              throw error;
+            }
+          }
           toast.success(t("Cliente eliminado."));
           await loadData();
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : "Não foi possível eliminar o cliente.",
+          );
+        } finally {
+          setBusy(false);
         }
       },
     });
+  }
+
+  async function confirmCascadeDeleteCompany(company: Company) {
+    setBusy(true);
+    try {
+      const serverResult = await deleteCompanyServer({
+        data: { id: company.id, cascade: true },
+      });
+      if (serverResult.mode === "client") {
+        const companyOrders = orders.filter((order) => order.company_id === company.id);
+        for (const order of companyOrders) {
+          const { error: itemsError } = await supabase
+            .from("order_items")
+            .delete()
+            .eq("order_id", order.id);
+          if (itemsError) throw itemsError;
+        }
+        const { error: ordersError } = await supabase
+          .from("orders")
+          .delete()
+          .eq("company_id", company.id);
+        if (ordersError) throw ordersError;
+        const { error: visitsError } = await supabase
+          .from("route_visits")
+          .delete()
+          .eq("company_id", company.id);
+        if (visitsError) throw visitsError;
+        const { error } = await supabase.from("companies").delete().eq("id", company.id);
+        if (error) throw error;
+      }
+      setCompanyDeleteTarget(null);
+      toast.success(t("Cliente eliminado."));
+      await loadData();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível eliminar o cliente.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addBrand() {
@@ -2074,16 +2157,31 @@ function Workspace() {
                             )}
                           </div>
                         )}
-                        <h2 className="text-2xl font-bold">{!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}</h2>
-                        <p className="text-sm text-app-muted">
+                        <h2 className="text-2xl font-bold tracking-tight text-app-text">
+                          {!companyId && !pendingOrderCompanyName ? t("Cliente da encomenda") : t("Catálogo")}
+                        </h2>
+                        <p className="mt-1 text-sm text-app-muted">
                           {!companyId && !pendingOrderCompanyName
                             ? isAdmin
                               ? "Seleccione um cliente para iniciar a encomenda."
-                              : "Seleccione uma empresa ou crie uma nova empresa para iniciar a encomenda."
+                              : "Seleccione um cliente existente ou crie um novo cliente para iniciar a encomenda."
                             : "Explore nosso catálogo de produtos"}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-2">
+                        {!companyId && !pendingOrderCompanyName && !isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewCompany("");
+                              setShowOrderClientForm(true);
+                            }}
+                            className="app-button min-h-9 px-3.5 py-2 text-xs sm:text-sm"
+                          >
+                            <Plus className="size-4" />
+                            Criar cliente
+                          </button>
+                        )}
                         {(companyId || pendingOrderCompanyName) && (
                           <div className="inline-flex max-w-[min(60vw,320px)] items-center gap-2 rounded-xl border border-app-accent/30 bg-app-accent/10 px-3 py-2">
                             <Store className="size-4 shrink-0 text-app-accent" />
@@ -2115,98 +2213,197 @@ function Workspace() {
                         </button>}
                       </div>
                     </div>
-                    {!companyId && !pendingOrderCompanyName && (
-                      <>
-                        <section className="app-card space-y-3 p-4 sm:p-5">
-                          <div>
-                            <p className="text-sm font-semibold">{t("Cliente da encomenda")}</p>
-                            <p className="mt-1 text-xs text-app-muted">Pesquise e seleccione o cliente para esta encomenda.</p>
-                          </div>
-                          <div className="relative">
-                            <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
-                            <input
-                              id="order-company"
-                              type="search"
-                              autoComplete="off"
-                              className="app-input w-full pl-10"
-                              placeholder="Pesquisar cliente por nome ou nome curto…"
-                              value={orderClientSearch}
-                              onChange={(event) => setOrderClientSearch(event.target.value)}
-                            />
-                            {orderClientSearch && (
-                              <button type="button" aria-label="Limpar pesquisa" onClick={() => setOrderClientSearch("")}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-app-muted hover:bg-muted">
-                                <X className="size-4" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl border border-app-border p-1">
-                            {activeCompanies
-                              .filter((company) => `${company.name} ${company.short_name ?? ""}`.toLocaleLowerCase("pt-MZ").includes(orderClientSearch.trim().toLocaleLowerCase("pt-MZ")))
-                              .map((company) => {
-                                const zone = zones.find((entry) => entry.id === company.zone_id);
-                                return (
+                    {!companyId && !pendingOrderCompanyName && (() => {
+                      const normalizedQuery = orderClientSearch.trim().toLocaleLowerCase("pt-MZ");
+                      const matchingCompanies = activeCompanies.filter((company) => {
+                        const zone = zones.find((entry) => entry.id === company.zone_id);
+                        return `${company.name} ${company.short_name ?? ""} ${company.address ?? ""} ${zone?.area ?? ""} ${zone?.name ?? ""}`
+                          .toLocaleLowerCase("pt-MZ")
+                          .includes(normalizedQuery);
+                      });
+                      return (
+                        <>
+                          <section className="app-card overflow-hidden">
+                            <div className="flex flex-col gap-3 border-b border-app-border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                              <div className="relative flex-1">
+                                <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
+                                <input
+                                  id="order-company"
+                                  type="search"
+                                  autoComplete="off"
+                                  aria-label="Pesquisar cliente"
+                                  className="app-input bg-app-shell/60 py-2.5 pl-10 pr-10"
+                                  placeholder="Pesquisar cliente por nome, zona ou endereço…"
+                                  value={orderClientSearch}
+                                  onChange={(event) => setOrderClientSearch(event.target.value)}
+                                />
+                                {orderClientSearch && (
                                   <button
-                                    key={company.id}
                                     type="button"
-                                    onClick={() => { setCart([]); setCartOpen(false); setCompanyId(company.id); setPendingOrderCompanyName(""); setActiveVisitId(null); setOrderClientSearch(""); setPage("orders"); }}
-                                    className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-app-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-app-accent"
+                                    aria-label="Limpar pesquisa"
+                                    onClick={() => setOrderClientSearch("")}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-app-muted transition hover:bg-muted hover:text-app-text"
                                   >
-                                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-app-muted"><Store className="size-4" /></span>
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate text-sm font-semibold text-app-text">{company.short_name || company.name}</span>
-                                      <span className="mt-0.5 block truncate text-xs text-app-muted">
-                                        {[company.name !== company.short_name ? company.name : null, zone ? `${zone.area} · ${zone.name}` : company.address].filter(Boolean).join(" · ") || "Cliente"}
-                                      </span>
-                                    </span>
-                                    <ChevronRight className="size-4 shrink-0 text-app-muted" />
+                                    <X className="size-4" />
                                   </button>
-                                );
-                              })}
-                            {!activeCompanies.some((company) => `${company.name} ${company.short_name ?? ""}`.toLocaleLowerCase("pt-MZ").includes(orderClientSearch.trim().toLocaleLowerCase("pt-MZ"))) && (
-                              <p className="px-3 py-6 text-center text-sm text-app-muted">Nenhum cliente encontrado.</p>
-                            )}
-                          </div>
-                          {!isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => { setNewCompany(""); setShowOrderClientForm(true); }}
-                              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-app-accent/60 px-3 py-3 text-sm font-semibold text-app-accent transition hover:bg-app-accent/10"
-                            >
-                              <Plus className="size-4" /> Criar nova empresa
-                            </button>
-                          )}
-                        </section>
-                        {!isAdmin && showOrderClientForm && (
-                          <div className="fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto bg-foreground/55 p-3 backdrop-blur-[2px] sm:p-5">
-                            <form
-                              onSubmit={(event) => { event.preventDefault(); void createOrderClient(); }}
-                              className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-app-border bg-card shadow-2xl"
-                            >
-                              <div className="flex items-start justify-between gap-4 border-b border-app-border px-5 py-4">
+                                )}
+                              </div>
+                              <p className="shrink-0 whitespace-nowrap text-xs font-medium text-app-muted tabular-nums">
+                                {matchingCompanies.length}{" "}
+                                {matchingCompanies.length === 1 ? "cliente" : "clientes"}
+                              </p>
+                            </div>
+                            {matchingCompanies.length > 0 ? (
+                              <div className="max-h-[min(60vh,540px)] divide-y divide-app-border overflow-y-auto">
+                                {matchingCompanies.map((company) => {
+                                  const zone = zones.find((entry) => entry.id === company.zone_id);
+                                  const metaParts = [
+                                    company.short_name && company.short_name !== company.name
+                                      ? company.name
+                                      : null,
+                                    zone ? `${zone.area} · ${zone.name}` : null,
+                                    company.address || null,
+                                  ].filter(Boolean);
+                                  return (
+                                    <button
+                                      key={company.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setCart([]);
+                                        setCartOpen(false);
+                                        setCompanyId(company.id);
+                                        setPendingOrderCompanyName("");
+                                        setActiveVisitId(null);
+                                        setOrderClientSearch("");
+                                        setPage("orders");
+                                      }}
+                                      className="group flex w-full items-center gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-app-accent sm:px-5"
+                                    >
+                                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-app-accent/12 text-success transition-transform duration-150 group-hover:scale-[1.03]">
+                                        <Store className="size-5" />
+                                      </span>
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-sm font-semibold text-app-text">
+                                          {company.short_name || company.name}
+                                        </span>
+                                        <span className="mt-0.5 block truncate text-xs text-app-muted">
+                                          {metaParts.length > 0
+                                            ? metaParts.join(" · ")
+                                            : "Cliente registado"}
+                                        </span>
+                                      </span>
+                                      <ChevronRight className="size-4 shrink-0 text-app-muted transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-app-accent" />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-center">
+                                <span className="grid size-11 place-items-center rounded-xl bg-muted text-app-muted">
+                                  <Store className="size-5" />
+                                </span>
                                 <div>
-                                  <h3 className="text-lg font-bold text-app-text">Criar nova empresa</h3>
-                                  <p className="mt-1 text-sm text-app-muted">Introduza apenas o nome da empresa para avançar para o catálogo.</p>
+                                  <p className="text-sm font-semibold text-app-text">
+                                    Nenhum cliente encontrado
+                                  </p>
+                                  <p className="mt-0.5 text-xs text-app-muted">
+                                    {normalizedQuery
+                                      ? "Tente pesquisar por outro nome ou limpe a pesquisa."
+                                      : "Ainda não existem clientes activos registados."}
+                                  </p>
                                 </div>
-                                <button type="button" aria-label="Fechar formulário" onClick={() => setShowOrderClientForm(false)}
-                                  className="rounded-lg p-2 text-app-muted transition hover:bg-muted"><X className="size-5" /></button>
+                                {normalizedQuery && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOrderClientSearch("")}
+                                    className="app-secondary-button min-h-9 px-3 text-xs"
+                                  >
+                                    Limpar pesquisa
+                                  </button>
+                                )}
                               </div>
-                              <div className="p-5">
-                                <label htmlFor="order-new-company-name" className="mb-1.5 block text-sm font-semibold text-app-text">Nome da empresa <span className="text-destructive">*</span></label>
-                                <input id="order-new-company-name" required autoFocus maxLength={140} className="app-input w-full"
-                                  placeholder="Escreva o nome da empresa" value={newCompany} onChange={(event) => setNewCompany(event.target.value)} />
-                              </div>
-                              <div className="flex flex-col-reverse gap-2 border-t border-app-border bg-app-shell/60 px-5 py-4 sm:flex-row sm:justify-end">
-                                <button type="button" onClick={() => setShowOrderClientForm(false)} className="rounded-xl border border-app-border bg-card px-4 py-2.5 text-sm font-semibold text-app-text hover:bg-muted">Cancelar</button>
-                                <button type="submit" disabled={busy || !newCompany.trim()} className="inline-flex items-center justify-center gap-2 rounded-xl bg-app-accent px-5 py-2.5 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50">
-                                  {busy ? "A guardar…" : <><Check className="size-4" /> Criar e avançar</>}
-                                </button>
-                              </div>
-                            </form>
-                          </div>
-                        )}
-                      </>
-                    )}
+                            )}
+                          </section>
+                          {!isAdmin && showOrderClientForm && (
+                            <div
+                              className="fixed inset-0 z-[95] grid place-items-center overflow-y-auto bg-foreground/50 p-4 backdrop-blur-[2px]"
+                              onMouseDown={(event) => {
+                                if (event.target === event.currentTarget) {
+                                  setShowOrderClientForm(false);
+                                }
+                              }}
+                            >
+                              <form
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void createOrderClient();
+                                }}
+                                className="my-auto w-full max-w-md overflow-hidden rounded-2xl border border-app-border bg-card shadow-2xl"
+                              >
+                                <div className="flex items-start justify-between gap-4 border-b border-app-border px-5 py-4">
+                                  <div>
+                                    <h3 className="text-lg font-bold text-app-text">
+                                      Criar novo cliente
+                                    </h3>
+                                    <p className="mt-1 text-xs text-app-muted">
+                                      Introduza apenas o nome para avançar para o catálogo.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-label="Fechar formulário"
+                                    onClick={() => setShowOrderClientForm(false)}
+                                    className="grid size-8 shrink-0 place-items-center rounded-lg text-app-muted transition hover:bg-muted"
+                                  >
+                                    <X className="size-4" />
+                                  </button>
+                                </div>
+                                <div className="p-5">
+                                  <label
+                                    htmlFor="order-new-company-name"
+                                    className="mb-1.5 block text-sm font-semibold text-app-text"
+                                  >
+                                    Nome da empresa <span className="text-destructive">*</span>
+                                  </label>
+                                  <input
+                                    id="order-new-company-name"
+                                    required
+                                    autoFocus
+                                    maxLength={140}
+                                    className="app-input"
+                                    placeholder="Escreva o nome da empresa"
+                                    value={newCompany}
+                                    onChange={(event) => setNewCompany(event.target.value)}
+                                  />
+                                </div>
+                                <div className="flex flex-col-reverse gap-2 border-t border-app-border bg-app-shell/60 px-5 py-4 sm:flex-row sm:justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowOrderClientForm(false)}
+                                    className="app-secondary-button"
+                                  >
+                                    Cancelar
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={busy || !newCompany.trim()}
+                                    className="app-button"
+                                  >
+                                    {busy ? (
+                                      "A guardar…"
+                                    ) : (
+                                      <>
+                                        <Check className="size-4" /> Criar e avançar
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              </form>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     {companyId || pendingOrderCompanyName.trim() ? (
                     <>
                     <div className="app-card space-y-3 p-3 sm:p-4">
@@ -4469,13 +4666,16 @@ function Workspace() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h2 className="text-2xl font-bold text-app-text">Clientes</h2>
-                        <p className="text-sm text-app-muted">Gerencie os seus clientes</p>
+                        <p className="text-sm text-app-muted tabular-nums">
+                          Gerencie os seus clientes · {companies.length}{" "}
+                          {companies.length === 1 ? "cliente" : "clientes"}
+                        </p>
                       </div>
                       <button
                         onClick={() => setShowCompanyForm((value) => !value)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-app-accent px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-app-accent-hover"
+                        className="app-button min-h-9 px-3.5 py-2 text-xs sm:text-sm"
                       >
-                        <span className="text-lg leading-none">+</span> Criar Cliente
+                        <Plus className="size-4" /> Criar Cliente
                       </button>
                     </div>
                     {showCompanyForm && (
@@ -4643,58 +4843,64 @@ function Workspace() {
                             </tr>
                           </thead>
                           <tbody>
-                            {companies
-                              .slice((companyPage - 1) * 5, companyPage * 5)
-                              .map((company) => (
-                                <tr key={company.id} className="transition hover:bg-app-shell/70">
-                                  <td className="border-b border-r border-app-border px-4 py-3 font-medium text-app-text">
-                                    {company.name}
-                                  </td>
-                                  <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
-                                    {company.short_name || "—"}
-                                  </td>
-                                  <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
-                                    {company.address || "—"}
-                                  </td>
-                                  <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
-                                    {company.reference || "—"}
-                                  </td>
-                                  <td className="border-b border-r border-app-border px-4 py-3">
-                                    <span
-                                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
+                            {companies.map((company) => (
+                              <tr key={company.id} className="transition hover:bg-app-shell/70">
+                                <td className="border-b border-r border-app-border px-4 py-3 font-medium text-app-text">
+                                  {company.name}
+                                </td>
+                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                  {company.short_name || "—"}
+                                </td>
+                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                  {company.address || "—"}
+                                </td>
+                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                  {company.reference || "—"}
+                                </td>
+                                <td className="border-b border-r border-app-border px-4 py-3">
+                                  <span
+                                    className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
+                                  >
+                                    {company.active ? "Ativo" : "Inativo"}
+                                  </span>
+                                </td>
+                                <td className="border-b border-app-border px-4 py-2">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => void toggleCompany(company)}
+                                      className="app-secondary-button min-h-9 px-2.5 text-xs"
                                     >
-                                      {company.active ? "Ativo" : "Inativo"}
-                                    </span>
-                                  </td>
-                                  <td className="border-b border-app-border px-4 py-2">
-                                    <div className="flex items-center justify-center gap-2">
-                                      <button
-                                        aria-label={`Editar ${company.name}`}
-                                        title="Editar"
-                                        onClick={() => {
-                                          setEditingCompany(company);
-                                          setEditedCompanyName(company.name);
-                                          setEditedCompanyShortName(company.short_name ?? "");
-                                          setEditedCompanyAddress(company.address ?? "");
-                                          setEditedCompanyReference(company.reference ?? "");
-                                          setEditedCompanyZone(company.zone_id ?? "");
-                                        }}
-                                        className="grid size-9 place-items-center rounded-lg border border-app-border text-app-blue transition hover:bg-app-blue/5"
-                                      >
-                                        <Pencil className="size-4" />
-                                      </button>
-                                      <button
-                                        aria-label={`Eliminar ${company.name}`}
-                                        title="Eliminar"
-                                        onClick={() => void deleteCompany(company)}
-                                        className="grid size-9 place-items-center rounded-lg border border-app-border text-destructive transition hover:bg-destructive/5"
-                                      >
-                                        <Trash2 className="size-4" />
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                              ))}
+                                      {company.active ? "Desativar" : "Ativar"}
+                                    </button>
+                                    <button
+                                      aria-label={`Editar ${company.name}`}
+                                      title="Editar"
+                                      onClick={() => {
+                                        setEditingCompany(company);
+                                        setEditedCompanyName(company.name);
+                                        setEditedCompanyShortName(company.short_name ?? "");
+                                        setEditedCompanyAddress(company.address ?? "");
+                                        setEditedCompanyReference(company.reference ?? "");
+                                        setEditedCompanyZone(company.zone_id ?? "");
+                                      }}
+                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-app-blue transition hover:bg-app-blue/5"
+                                    >
+                                      <Pencil className="size-4" />
+                                    </button>
+                                    <button
+                                      aria-label={`Eliminar ${company.name}`}
+                                      title="Eliminar"
+                                      disabled={busy}
+                                      onClick={() => void deleteCompany(company)}
+                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-destructive transition hover:bg-destructive/5 disabled:opacity-50"
+                                    >
+                                      <Trash2 className="size-4" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
                             {!companies.length && (
                               <tr>
                                 <td
@@ -4707,40 +4913,6 @@ function Workspace() {
                             )}
                           </tbody>
                         </table>
-                      </div>
-                      <div className="flex items-center justify-end gap-2 px-4 py-3">
-                        <button
-                          disabled={companyPage <= 1}
-                          onClick={() => setCompanyPage((value) => Math.max(1, value - 1))}
-                          aria-label="Página anterior"
-                          className="grid size-9 place-items-center rounded-lg border border-app-border text-app-muted disabled:opacity-40"
-                        >
-                          ‹
-                        </button>
-                        {Array.from(
-                          { length: Math.max(1, Math.ceil(companies.length / 5)) },
-                          (_, index) => index + 1,
-                        ).map((number) => (
-                          <button
-                            key={number}
-                            onClick={() => setCompanyPage(number)}
-                            className={`grid size-9 place-items-center rounded-lg border text-sm font-semibold tabular-nums transition ${companyPage === number ? "border-app-accent bg-app-accent text-primary-foreground" : "border-app-border text-app-text hover:bg-app-shell"}`}
-                          >
-                            {number}
-                          </button>
-                        ))}
-                        <button
-                          disabled={companyPage >= Math.max(1, Math.ceil(companies.length / 5))}
-                          onClick={() =>
-                            setCompanyPage((value) =>
-                              Math.min(Math.max(1, Math.ceil(companies.length / 5)), value + 1),
-                            )
-                          }
-                          aria-label="Próxima página"
-                          className="grid size-9 place-items-center rounded-lg border border-app-border text-app-muted disabled:opacity-40"
-                        >
-                          ›
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -5093,6 +5265,73 @@ function Workspace() {
                 className="rounded-xl bg-destructive px-5 py-2.5 text-sm font-semibold text-primary-foreground"
               >
                 {t("Confirmar")}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {companyDeleteTarget && (
+        <div
+          className="fixed inset-0 z-[100] grid place-items-center bg-foreground/50 px-4 py-6"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !busy) setCompanyDeleteTarget(null);
+          }}
+        >
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="company-delete-title"
+            className="w-full max-w-md rounded-2xl bg-card p-6 shadow-2xl"
+          >
+            <h2 id="company-delete-title" className="text-center text-lg font-bold text-app-text">
+              Eliminar cliente com registos associados
+            </h2>
+            <p className="mt-3 text-center text-sm leading-6 text-app-muted">
+              O cliente <span className="font-semibold text-app-text">{companyDeleteTarget.company.name}</span>{" "}
+              está associado a{" "}
+              {[
+                companyDeleteTarget.orderCount > 0
+                  ? `${companyDeleteTarget.orderCount} ${companyDeleteTarget.orderCount === 1 ? "encomenda" : "encomendas"}`
+                  : null,
+                companyDeleteTarget.visitCount > 0
+                  ? `${companyDeleteTarget.visitCount} ${companyDeleteTarget.visitCount === 1 ? "paragem de rota" : "paragens de rota"}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" e ") || "registos existentes"}
+              . Pode desactivá-lo para preservar o histórico ou eliminá-lo definitivamente em conjunto com esses registos.
+            </p>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setCompanyDeleteTarget(null)}
+                className="app-secondary-button"
+              >
+                {t("Cancelar")}
+              </button>
+              {companyDeleteTarget.company.active && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const target = companyDeleteTarget.company;
+                    setCompanyDeleteTarget(null);
+                    await toggleCompany(target);
+                  }}
+                  className="app-button"
+                >
+                  Desactivar
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void confirmCascadeDeleteCompany(companyDeleteTarget.company)}
+                className="inline-flex items-center justify-center rounded-xl bg-destructive px-4 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-destructive/90 disabled:opacity-50"
+              >
+                {busy ? "A eliminar…" : "Eliminar tudo"}
               </button>
             </div>
           </section>
