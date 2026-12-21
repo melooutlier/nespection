@@ -157,6 +157,7 @@ function Workspace() {
   const [activeSubzoneId, setActiveSubzoneId] = useState<string | null>(null);
   const [subzoneClientSearch, setSubzoneClientSearch] = useState("");
   const [activeReportOrderId, setActiveReportOrderId] = useState<string | null>(null);
+  const [activeReportVisitId, setActiveReportVisitId] = useState<string | null>(null);
   const [reportIdSearch, setReportIdSearch] = useState("");
   const [reportPage, setReportPage] = useState(1);
   const [showRouteForm, setShowRouteForm] = useState(false);
@@ -895,8 +896,12 @@ function Workspace() {
             .filter((v) => v.route_id === existingRoute.id)
             .sort((a, b) => a.position - b.position);
           const existingByCompany = new Map(existingList.map((row) => [row.company_id, row]));
+          const isClosedStop = (status: string, notes: string | null) => {
+            const state = toRouteStopStatus(status, notes);
+            return state === "concluida" || state === "ignorada" || state === "reagendada";
+          };
           const lockedCompanyIds = existingList
-            .filter((row) => toRouteStopStatus(row.status, row.notes) === "concluida")
+            .filter((row) => isClosedStop(row.status, row.notes))
             .map((row) => row.company_id);
           const mergedCompanyIds = [
             ...lockedCompanyIds,
@@ -905,10 +910,7 @@ function Workspace() {
           const mergedSet = new Set(mergedCompanyIds);
 
           for (const row of existingList) {
-            if (
-              !mergedSet.has(row.company_id) &&
-              toRouteStopStatus(row.status, row.notes) !== "concluida"
-            ) {
+            if (!mergedSet.has(row.company_id) && !isClosedStop(row.status, row.notes)) {
               const { error: delErr } = await supabase
                 .from("route_visits")
                 .delete()
@@ -1066,7 +1068,9 @@ function Workspace() {
 
   async function openRouteVisit(visit: RouteVisit) {
     let currentVisit = visit;
-    if (visit.status === "planned" || visit.status === "not_visited") {
+    const stopStatus = toRouteStopStatus(visit.status, visit.notes);
+    // Only open/check-in planned visits; never reopen already closed visits.
+    if (stopStatus === "pendente") {
       const now = new Date().toISOString();
       const { error } = await supabase
         .from("route_visits")
@@ -1118,6 +1122,9 @@ function Workspace() {
     const encodedNote = encodeVisitNoteWithOutcome(outcome, note);
     await updateRouteVisit(visitRecord, dbStatus, encodedNote);
     setVisitDrawerOpen(false);
+    setSelectedVisit(null);
+    setActiveVisitId(null);
+    setVisitNote("");
   }
 
   async function updateRouteVisit(
@@ -1193,7 +1200,7 @@ function Workspace() {
         status === "completed"
           ? "Visita concluída."
           : status === "not_visited"
-            ? "Paragem encerrada sem encomenda."
+            ? "Visita encerrada sem encomenda e registada nos relatórios."
             : t("Estado da visita actualizado."),
       );
       await loadData();
@@ -1895,6 +1902,7 @@ function Workspace() {
     }
     if (target === "history" || page === "history") {
       setActiveReportOrderId(null);
+      setActiveReportVisitId(null);
       setReportIdSearch("");
       setReportPage(1);
     }
@@ -3397,7 +3405,15 @@ function Workspace() {
                                           className="inline-flex items-center gap-1.5 rounded-lg bg-app-accent/10 px-3 py-2 text-xs font-semibold text-success transition hover:bg-app-accent/20"
                                         >
                                           <Check className="size-3.5" />
-                                          Ver visita
+                                          Ver resumo
+                                        </button>
+                                      ) : stopStatus === "ignorada" || stopStatus === "reagendada" ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => void openRouteVisit(visit)}
+                                          className="inline-flex items-center gap-1.5 rounded-lg border border-app-border bg-muted/60 px-3 py-2 text-xs font-semibold text-app-muted transition hover:bg-muted"
+                                        >
+                                          {outcome ? visitOutcomeLabel(outcome) : "Encerrada"}
                                         </button>
                                       ) : (
                                         <button
@@ -5442,6 +5458,44 @@ function Workspace() {
                   const activeReportOrder = activeReportOrderId
                     ? (visibleOrders.find((order) => order.id === activeReportOrderId) ?? null)
                     : null;
+                  const closedNoOrderVisits = routeVisits
+                    .filter((visit) => {
+                      const stopStatus = toRouteStopStatus(visit.status, visit.notes);
+                      const hasNonDraftOrder = orders.some(
+                        (order) => order.route_visit_id === visit.id && order.status !== "draft",
+                      );
+                      if (hasNonDraftOrder) return false;
+                      if (
+                        stopStatus !== "ignorada" &&
+                        stopStatus !== "reagendada" &&
+                        stopStatus !== "concluida"
+                      ) {
+                        return false;
+                      }
+                      const route = routes.find((r) => r.id === visit.route_id);
+                      if (!isAdmin && route && route.assigned_user_id !== userId) return false;
+                      return true;
+                    })
+                    .sort((a, b) =>
+                      (b.completed_at ?? b.updated_at ?? b.created_at).localeCompare(
+                        a.completed_at ?? a.updated_at ?? a.created_at,
+                      ),
+                    );
+                  const visitChronologicalIds = new Map<string, string>();
+                  [...closedNoOrderVisits]
+                    .sort((a, b) =>
+                      (a.completed_at ?? a.updated_at ?? a.created_at).localeCompare(
+                        b.completed_at ?? b.updated_at ?? b.created_at,
+                      ),
+                    )
+                    .forEach((visit, index) => {
+                      visitChronologicalIds.set(visit.id, `#V${101 + index}`);
+                    });
+                  const getVisitDisplayId = (visit: RouteVisit) =>
+                    visitChronologicalIds.get(visit.id) ?? `#V${visit.id.slice(0, 3).toUpperCase()}`;
+                  const activeReportVisit = activeReportVisitId
+                    ? (closedNoOrderVisits.find((visit) => visit.id === activeReportVisitId) ?? null)
+                    : null;
                   const reportStatusText = (status: string) =>
                     t(
                       status === "completed"
@@ -5473,6 +5527,137 @@ function Workspace() {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })} MT`;
+
+                  if (activeReportVisit) {
+                    const reportCompany = companies.find(
+                      (company) => company.id === activeReportVisit.company_id,
+                    );
+                    const reportZone = reportCompany?.zone_id
+                      ? zones.find((zone) => zone.id === reportCompany.zone_id)
+                      : undefined;
+                    const linkedRoute = routes.find((r) => r.id === activeReportVisit.route_id);
+                    const owner = linkedRoute
+                      ? users.find((entry) => entry.id === linkedRoute.assigned_user_id)
+                      : undefined;
+                    const parsedVisit = parseVisitNoteOutcome(activeReportVisit.notes);
+                    const outcomeLabel = parsedVisit.outcome
+                      ? visitOutcomeLabel(parsedVisit.outcome)
+                      : "Sem encomenda";
+                    const companyMeta = [
+                      reportCompany?.short_name && reportCompany.short_name !== reportCompany.name
+                        ? reportCompany.short_name
+                        : null,
+                      reportZone ? `${reportZone.area} · ${reportZone.name}` : null,
+                      reportCompany?.address || null,
+                    ].filter(Boolean);
+                    const closedAt =
+                      activeReportVisit.completed_at ??
+                      activeReportVisit.updated_at ??
+                      activeReportVisit.created_at;
+
+                    return (
+                      <div className="space-y-5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveReportVisitId(null)}
+                            className="app-secondary-button min-h-9 px-3 text-xs"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                            Voltar aos relatórios
+                          </button>
+                          {!isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => navigatePage("home")}
+                              className="app-secondary-button min-h-9 px-3 text-xs"
+                            >
+                              <ArrowLeft className="size-3.5" />
+                              Voltar ao menu principal
+                            </button>
+                          )}
+                        </div>
+
+                        <article
+                          data-testid={`visit-report-${activeReportVisit.id}`}
+                          className="app-card overflow-hidden"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-app-border px-5 py-5 sm:px-6">
+                            <div className="min-w-0">
+                              <h2 className="text-xl font-bold tracking-tight text-app-text sm:text-2xl">
+                                {reportCompany?.name ?? "Cliente"}
+                              </h2>
+                              {companyMeta.length > 0 && (
+                                <p className="mt-1 text-sm text-app-muted">
+                                  {companyMeta.join(" · ")}
+                                </p>
+                              )}
+                              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-app-muted tabular-nums">
+                                <span className="font-semibold text-app-text">
+                                  {getVisitDisplayId(activeReportVisit)}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>{new Date(closedAt).toLocaleString("pt-MZ")}</span>
+                                {owner && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{owner.username}</span>
+                                  </>
+                                )}
+                                {linkedRoute && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                      {linkedRoute.notes?.trim() ||
+                                        `Rota de ${linkedRoute.route_date}`}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                                parsedVisit.outcome === "reagendar"
+                                  ? "bg-amber-50 text-amber-800"
+                                  : "bg-muted text-app-muted"
+                              }`}
+                            >
+                              {outcomeLabel}
+                            </span>
+                          </div>
+
+                          <div className="grid gap-4 border-b border-app-border bg-app-shell/40 px-5 py-4 sm:grid-cols-2 sm:px-6">
+                            <div>
+                              <p className="text-xs font-semibold text-app-muted">Check-in</p>
+                              <p className="mt-1 text-sm font-medium text-app-text tabular-nums">
+                                {activeReportVisit.started_at
+                                  ? new Date(activeReportVisit.started_at).toLocaleString("pt-MZ")
+                                  : "—"}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-xs font-semibold text-app-muted">Encerramento</p>
+                              <p className="mt-1 text-sm font-medium text-app-text tabular-nums">
+                                {new Date(closedAt).toLocaleString("pt-MZ")}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 px-5 py-5 sm:px-6">
+                            <h3 className="text-xs font-semibold uppercase tracking-wide text-app-muted">
+                              Descrição da visita
+                            </h3>
+                            <p className="rounded-lg border border-app-border bg-app-shell/50 px-4 py-3 text-sm text-app-text whitespace-pre-wrap">
+                              {parsedVisit.note || "Sem observações adicionais registadas."}
+                            </p>
+                            <p className="pt-2 text-xs text-app-muted">
+                              Registo encerrado — apenas leitura, sem opção de edição.
+                            </p>
+                          </div>
+                        </article>
+                      </div>
+                    );
+                  }
 
                   if (activeReportOrder) {
                     const reportCompany = companies.find(
@@ -5686,24 +5871,73 @@ function Workspace() {
                     }, 0);
                   };
                   const reportIdQuery = reportIdSearch.trim().toLowerCase();
-                  const filteredReportOrders = reportIdQuery
-                    ? reportOrders.filter((order) => {
-                        const displayId = getOrderDisplayId(order).toLowerCase();
-                        return (
-                          displayId.includes(reportIdQuery) ||
-                          displayId.replace("#", "").includes(reportIdQuery) ||
-                          order.id.toLowerCase().includes(reportIdQuery)
-                        );
-                      })
-                    : reportOrders;
+                  const filteredReportOrders =
+                    historyStatus === "no_order"
+                      ? []
+                      : reportIdQuery
+                        ? reportOrders.filter((order) => {
+                            const displayId = getOrderDisplayId(order).toLowerCase();
+                            return (
+                              displayId.includes(reportIdQuery) ||
+                              displayId.replace("#", "").includes(reportIdQuery) ||
+                              order.id.toLowerCase().includes(reportIdQuery)
+                            );
+                          })
+                        : reportOrders;
+                  const filteredReportVisits =
+                    historyStatus === "all" || historyStatus === "no_order"
+                      ? closedNoOrderVisits.filter((visit) => {
+                          const visitDay = (
+                            visit.completed_at ??
+                            visit.updated_at ??
+                            visit.created_at
+                          ).slice(0, 10);
+                          if (historyDate && visitDay !== historyDate) return false;
+                          if (historyFilter !== "all" && visit.company_id !== historyFilter) {
+                            return false;
+                          }
+                          if (reportIdQuery) {
+                            const displayId = getVisitDisplayId(visit).toLowerCase();
+                            const parsed = parseVisitNoteOutcome(visit.notes);
+                            const outcomeText = parsed.outcome
+                              ? visitOutcomeLabel(parsed.outcome).toLowerCase()
+                              : "sem encomenda";
+                            return (
+                              displayId.includes(reportIdQuery) ||
+                              displayId.replace("#", "").includes(reportIdQuery) ||
+                              visit.id.toLowerCase().includes(reportIdQuery) ||
+                              outcomeText.includes(reportIdQuery) ||
+                              parsed.note.toLowerCase().includes(reportIdQuery)
+                            );
+                          }
+                          return true;
+                        })
+                      : [];
+                  type ReportTableEntry =
+                    | { kind: "order"; id: string; sortKey: string; order: Order }
+                    | { kind: "visit"; id: string; sortKey: string; visit: RouteVisit };
+                  const unifiedReportEntries: ReportTableEntry[] = [
+                    ...filteredReportOrders.map<ReportTableEntry>((order) => ({
+                      kind: "order",
+                      id: `order-${order.id}`,
+                      sortKey: order.created_at,
+                      order,
+                    })),
+                    ...filteredReportVisits.map<ReportTableEntry>((visit) => ({
+                      kind: "visit",
+                      id: `visit-${visit.id}`,
+                      sortKey: visit.completed_at ?? visit.updated_at ?? visit.created_at,
+                      visit,
+                    })),
+                  ].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
                   const reportPageSize = 10;
                   const totalReportPages = Math.max(
                     1,
-                    Math.ceil(filteredReportOrders.length / reportPageSize),
+                    Math.ceil(unifiedReportEntries.length / reportPageSize),
                   );
                   const currentReportPage = Math.min(reportPage, totalReportPages);
                   const reportStartIndex = (currentReportPage - 1) * reportPageSize;
-                  const pagedReportOrders = filteredReportOrders.slice(
+                  const pagedReportEntries = unifiedReportEntries.slice(
                     reportStartIndex,
                     reportStartIndex + reportPageSize,
                   );
@@ -5804,6 +6038,7 @@ function Workspace() {
                             <option value="submitted">{t("Em andamento")}</option>
                             <option value="completed">{t("Concluídas")}</option>
                             <option value="cancelled">{t("Canceladas")}</option>
+                            <option value="no_order">Visitas sem encomenda</option>
                           </select>
                         </label>
                         <label className="min-w-[160px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
@@ -5900,40 +6135,97 @@ function Workspace() {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-app-border">
-                              {pagedReportOrders.map((order) => {
+                              {pagedReportEntries.map((entry) => {
+                                if (entry.kind === "order") {
+                                  const order = entry.order;
+                                  const companyName =
+                                    companies.find((c) => c.id === order.company_id)?.name ??
+                                    "Cliente";
+                                  const displayId = getOrderDisplayId(order);
+                                  const total = getOrderTotal(order.id);
+                                  return (
+                                    <tr
+                                      key={entry.id}
+                                      data-testid={`order-${order.id}`}
+                                      className="transition-colors hover:bg-muted/30"
+                                    >
+                                      <td className="px-5 py-4 font-medium text-app-text tabular-nums">
+                                        {displayId}
+                                      </td>
+                                      <td className="px-4 py-4 font-medium text-app-text">
+                                        {companyName}
+                                      </td>
+                                      <td className="px-4 py-4">
+                                        <span
+                                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${reportBadgeClass(order.status)}`}
+                                        >
+                                          {reportStatusText(order.status)}
+                                        </span>
+                                      </td>
+                                      <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
+                                        {formatMzn(total)}
+                                      </td>
+                                      <td className="px-5 py-3 text-center">
+                                        <button
+                                          type="button"
+                                          aria-label={`Ver relatório ${displayId} de ${companyName}`}
+                                          title="Ver relatório"
+                                          onClick={() => setActiveReportOrderId(order.id)}
+                                          className="inline-grid size-9 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text"
+                                        >
+                                          <Eye className="size-4" />
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                }
+
+                                const visit = entry.visit;
                                 const companyName =
-                                  companies.find((c) => c.id === order.company_id)?.name ??
+                                  companies.find((c) => c.id === visit.company_id)?.name ??
                                   "Cliente";
-                                const displayId = getOrderDisplayId(order);
-                                const total = getOrderTotal(order.id);
+                                const displayId = getVisitDisplayId(visit);
+                                const parsed = parseVisitNoteOutcome(visit.notes);
+                                const outcomeLabel = parsed.outcome
+                                  ? visitOutcomeLabel(parsed.outcome)
+                                  : "Sem encomenda";
                                 return (
                                   <tr
-                                    key={order.id}
-                                    data-testid={`order-${order.id}`}
+                                    key={entry.id}
+                                    data-testid={`visit-report-row-${visit.id}`}
                                     className="transition-colors hover:bg-muted/30"
                                   >
                                     <td className="px-5 py-4 font-medium text-app-text tabular-nums">
                                       {displayId}
                                     </td>
-                                    <td className="px-4 py-4 font-medium text-app-text">
-                                      {companyName}
+                                    <td className="px-4 py-4">
+                                      <p className="font-medium text-app-text">{companyName}</p>
+                                      {parsed.note ? (
+                                        <p className="mt-0.5 max-w-md truncate text-xs text-app-muted">
+                                          {parsed.note}
+                                        </p>
+                                      ) : null}
                                     </td>
                                     <td className="px-4 py-4">
                                       <span
-                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${reportBadgeClass(order.status)}`}
+                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                                          parsed.outcome === "reagendar"
+                                            ? "bg-amber-50 text-amber-800"
+                                            : "bg-muted text-app-muted"
+                                        }`}
                                       >
-                                        {reportStatusText(order.status)}
+                                        {outcomeLabel}
                                       </span>
                                     </td>
-                                    <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
-                                      {formatMzn(total)}
+                                    <td className="px-4 py-4 text-right font-medium text-app-muted tabular-nums">
+                                      —
                                     </td>
                                     <td className="px-5 py-3 text-center">
                                       <button
                                         type="button"
-                                        aria-label={`Ver relatório ${displayId} de ${companyName}`}
-                                        title="Ver relatório"
-                                        onClick={() => setActiveReportOrderId(order.id)}
+                                        aria-label={`Ver registo da visita ${displayId} de ${companyName}`}
+                                        title="Ver registo (apenas leitura)"
+                                        onClick={() => setActiveReportVisitId(visit.id)}
                                         className="inline-grid size-9 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text"
                                       >
                                         <Eye className="size-4" />
@@ -5942,7 +6234,7 @@ function Workspace() {
                                   </tr>
                                 );
                               })}
-                              {!pagedReportOrders.length && (
+                              {!pagedReportEntries.length && (
                                 <tr>
                                   <td
                                     colSpan={5}
@@ -5992,12 +6284,12 @@ function Workspace() {
                         </div>
                         <div className="flex items-center justify-between border-t border-app-border px-5 py-3 text-xs text-app-muted tabular-nums">
                           <span>
-                            {filteredReportOrders.length > 0
+                            {unifiedReportEntries.length > 0
                               ? `A mostrar ${reportStartIndex + 1}–${Math.min(
                                   reportStartIndex + reportPageSize,
-                                  filteredReportOrders.length,
-                                )} de ${filteredReportOrders.length} ${filteredReportOrders.length === 1 ? "encomenda" : "encomendas"}`
-                              : "A mostrar 0 encomendas"}
+                                  unifiedReportEntries.length,
+                                )} de ${unifiedReportEntries.length} ${unifiedReportEntries.length === 1 ? "registo" : "registos"}`
+                              : "A mostrar 0 registos"}
                           </span>
                           <div className="flex items-center gap-1">
                             <button

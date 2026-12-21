@@ -158,9 +158,13 @@ export async function createOrUpdateRouteOnServer(
   const existingList = existingVisits ?? [];
   const existingByCompany = new Map(existingList.map((row) => [row.company_id, row]));
 
-  // Keep all already-completed stops intact so visit history is never lost.
+  // Keep all already-closed stops intact so visit and report history is never lost.
+  const isClosedStop = (status: string, notes: string | null) => {
+    const state = toRouteStopStatus(status, notes);
+    return state === "concluida" || state === "ignorada" || state === "reagendada";
+  };
   const lockedCompanyIds = existingList
-    .filter((row) => toRouteStopStatus(row.status, row.notes) === "concluida")
+    .filter((row) => isClosedStop(row.status, row.notes))
     .map((row) => row.company_id);
 
   const mergedCompanyIds = [
@@ -173,7 +177,7 @@ export async function createOrUpdateRouteOnServer(
     .filter(
       (row) =>
         !mergedSet.has(row.company_id) &&
-        toRouteStopStatus(row.status, row.notes) !== "concluida",
+        !isClosedStop(row.status, row.notes),
     )
     .map((row) => row.id);
 

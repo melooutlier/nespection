@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   Clock,
+  Lock,
   MapPin,
   ShoppingCart,
   X,
@@ -79,12 +80,16 @@ export function VisitExecutionDrawer({
   onCompleteWithoutOrder,
 }: VisitExecutionDrawerProps) {
   const [note, setNote] = useState("");
-  const [selectedOutcome, setSelectedOutcome] = useState<Exclude<VisitOutcome, "com_encomenda">>("sem_encomenda");
+  const [selectedOutcome, setSelectedOutcome] =
+    useState<Exclude<VisitOutcome, "com_encomenda">>("sem_encomenda");
   const [confirmingClose, setConfirmingClose] = useState(false);
 
+  const visitId = visit?.visitId ?? null;
+  const rawNotes = visit?.rawNotes ?? null;
+
   useEffect(() => {
-    if (!visit) return;
-    const parsed = parseVisitNoteOutcome(visit.rawNotes);
+    if (!visitId) return;
+    const parsed = parseVisitNoteOutcome(rawNotes);
     setNote(parsed.note);
     if (
       parsed.outcome === "sem_encomenda" ||
@@ -96,12 +101,15 @@ export function VisitExecutionDrawer({
       setSelectedOutcome("sem_encomenda");
     }
     setConfirmingClose(false);
-  }, [visit?.visitId, visit?.rawNotes]);
+  }, [visitId, rawNotes]);
 
   if (!open || !visit) return null;
 
   const parsedCurrent = parseVisitNoteOutcome(visit.rawNotes);
-  const isCompleted = visit.stopStatus === "concluida";
+  const isClosed =
+    visit.stopStatus === "concluida" ||
+    visit.stopStatus === "ignorada" ||
+    visit.stopStatus === "reagendada";
 
   return (
     <div
@@ -130,7 +138,7 @@ export function VisitExecutionDrawer({
             <h2 className="mt-2 truncate text-lg font-bold text-slate-900">
               {visit.clientName}
             </h2>
-            {(visit.zoneLabel || visit.clientAddress || visit.clientReference) ? (
+            {visit.zoneLabel || visit.clientAddress || visit.clientReference ? (
               <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
                 <MapPin className="size-3.5 shrink-0 text-slate-400" />
                 <span className="truncate">
@@ -183,130 +191,159 @@ export function VisitExecutionDrawer({
             ) : null}
           </div>
 
-          <div className="space-y-2">
-            <label htmlFor="visit-quick-note" className="text-sm font-semibold text-slate-900">
-              Nota rápida da visita
-            </label>
-            <textarea
-              id="visit-quick-note"
-              rows={3}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              placeholder="Ex.: Responsável pediu reposição urgente, porta fechada, reagendar para amanhã..."
-              className="app-input min-h-[88px] resize-none py-2.5 text-sm"
-            />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onSaveNote(visit.visitId, note, parsedCurrent.outcome)}
-                className="app-secondary-button h-8 px-3 text-xs"
-              >
-                Guardar nota
-              </button>
-            </div>
-          </div>
-
-          {!isCompleted ? (
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
-              <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  Fechar visita sem encomenda
-                </p>
-                <p className="text-xs text-slate-500">
-                  Escolha o desfecho caso não seja criada uma encomenda nesta paragem.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {(["sem_encomenda", "ausente", "reagendar"] as const).map((option) => {
-                  const active = selectedOutcome === option;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => {
-                        setSelectedOutcome(option);
-                        setConfirmingClose(false);
-                      }}
-                      className={`rounded-md border px-2.5 py-2 text-xs font-medium transition ${
-                        active
-                          ? "border-emerald-500 bg-emerald-50 text-emerald-800"
-                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
-                      {visitOutcomeLabel(option)}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {confirmingClose ? (
-                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                  <p className="font-semibold">
-                    Confirmar registo como &ldquo;{visitOutcomeLabel(selectedOutcome)}&rdquo;?
-                  </p>
-                  <p className="mt-1 text-amber-800">
-                    A paragem será encerrada com este desfecho sem necessidade de criar encomenda.
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onCompleteWithoutOrder(visit.visitId, selectedOutcome, note)}
-                      className="inline-flex h-8 flex-1 items-center justify-center rounded-md bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-                    >
-                      Confirmar fecho
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setConfirmingClose(false)}
-                      className="app-secondary-button h-8 px-3 text-xs"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
+          {isClosed ? (
+            <>
+              <div className="space-y-2">
+                <p className="text-sm font-semibold text-slate-900">Descrição / Nota da visita</p>
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-sm text-slate-700 whitespace-pre-wrap">
+                  {parsedCurrent.note || "Sem observações registadas."}
                 </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmingClose(true)}
-                  className="app-secondary-button h-10 w-full justify-center text-sm"
-                >
-                  Concluir sem encomenda
-                </button>
-              )}
-            </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+                <p className="flex items-center gap-2 font-semibold">
+                  {visit.stopStatus === "concluida" ? (
+                    <CheckCircle2 className="size-4 text-emerald-600" />
+                  ) : (
+                    <Lock className="size-4 text-slate-500" />
+                  )}
+                  {visit.stopStatus === "concluida"
+                    ? "Visita concluída"
+                    : "Visita encerrada sem encomenda"}
+                </p>
+                <p className="mt-1 text-xs text-slate-600">
+                  {visit.stopStatus === "concluida" && visit.linkedOrdersCount > 0
+                    ? `${visit.linkedOrdersCount} encomenda(s) associada(s) a esta paragem. Este registo está encerrado e disponível em Relatórios (apenas leitura).`
+                    : "Este registo está fechado e disponível em Relatórios. Não é possível editar nem reabrir."}
+                </p>
+              </div>
+            </>
           ) : (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-900">
-              <p className="flex items-center gap-2 font-semibold">
-                <CheckCircle2 className="size-4 text-emerald-600" />
-                Visita concluída
-              </p>
-              <p className="mt-1 text-xs text-emerald-800">
-                {visit.linkedOrdersCount > 0
-                  ? `${visit.linkedOrdersCount} encomenda(s) associada(s) a esta paragem. Pode registar uma nova encomenda adicional se necessário.`
-                  : "Esta paragem já foi finalizada."}
-              </p>
-            </div>
+            <>
+              <div className="space-y-2">
+                <label htmlFor="visit-quick-note" className="text-sm font-semibold text-slate-900">
+                  Nota rápida da visita
+                </label>
+                <textarea
+                  id="visit-quick-note"
+                  rows={3}
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  placeholder="Ex.: Responsável pediu reposição urgente, porta fechada, reagendar para amanhã..."
+                  className="app-input min-h-[88px] resize-none py-2.5 text-sm"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onSaveNote(visit.visitId, note, parsedCurrent.outcome)}
+                    className="app-secondary-button h-8 px-3 text-xs"
+                  >
+                    Guardar nota
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    Fechar visita sem encomenda
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Escolha o desfecho caso não seja criada uma encomenda nesta paragem.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(["sem_encomenda", "ausente", "reagendar"] as const).map((option) => {
+                    const active = selectedOutcome === option;
+                    return (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => {
+                          setSelectedOutcome(option);
+                          setConfirmingClose(false);
+                        }}
+                        className={`rounded-md border px-2.5 py-2 text-xs font-medium transition ${
+                          active
+                            ? "border-emerald-500 bg-emerald-50 text-emerald-800"
+                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        {visitOutcomeLabel(option)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {confirmingClose ? (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <p className="font-semibold">
+                      Confirmar fecho como &ldquo;{visitOutcomeLabel(selectedOutcome)}&rdquo;?
+                    </p>
+                    <p className="mt-1 text-amber-800">
+                      A paragem ficará encerrada sem opção de edição e aparecerá registada em Relatórios.
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onCompleteWithoutOrder(visit.visitId, selectedOutcome, note)}
+                        className="inline-flex h-8 flex-1 items-center justify-center rounded-md bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        Confirmar fecho
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmingClose(false)}
+                        className="app-secondary-button h-8 px-3 text-xs"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmingClose(true)}
+                    className="app-secondary-button h-10 w-full justify-center text-sm"
+                  >
+                    Concluir sem encomenda
+                  </button>
+                )}
+              </div>
+            </>
           )}
         </div>
 
         <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-4">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onCreateOrder(visit, note)}
-            className="app-button h-11 w-full justify-center gap-2 text-sm font-semibold"
-          >
-            <ShoppingCart className="size-4" />
-            Criar encomenda
-          </button>
-          <p className="mt-2 text-center text-[11px] text-slate-500">
-            Ao finalizar a encomenda, a visita e a paragem passam automaticamente para concluída.
-          </p>
+          {isClosed ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="app-secondary-button h-11 w-full justify-center text-sm font-semibold"
+            >
+              Fechar
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onCreateOrder(visit, note)}
+                className="app-button h-11 w-full justify-center gap-2 text-sm font-semibold"
+              >
+                <ShoppingCart className="size-4" />
+                Criar encomenda
+              </button>
+              <p className="mt-2 text-center text-[11px] text-slate-500">
+                Ao finalizar a encomenda, a visita e a paragem passam automaticamente para concluída.
+              </p>
+            </>
+          )}
         </div>
       </div>
     </div>
