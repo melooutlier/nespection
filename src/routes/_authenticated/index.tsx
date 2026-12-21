@@ -2647,9 +2647,7 @@ function Workspace() {
                       />
                     )}
                     </>
-                    ) : (
-                      <Empty text={t("Seleccione o cliente antes de escolher produtos.")} />
-                    )}
+                    ) : null}
                     {cartOpen && (
                       <div
                         className="fixed inset-0 z-50 flex justify-end bg-foreground/45 backdrop-blur-[1px]"
@@ -2775,28 +2773,17 @@ function Workspace() {
                               MT
                             </span>
                           </div>
-                          <label className="mt-4 block text-sm font-semibold">
-                            Cliente
-                            {pendingOrderCompanyName.trim() ? (
-                              <div className="mt-2 rounded-xl border border-app-border bg-app-shell/60 px-3 py-3 text-sm font-semibold text-app-text">
-                                {pendingOrderCompanyName.trim()}
-                              </div>
-                            ) : (
-                              <select
-                                className="mt-2 w-full rounded-xl border bg-card px-3 py-3 font-normal"
-                                value={companyId}
-                                disabled={cart.length > 0}
-                                onChange={(e) => { setCompanyId(e.target.value); setActiveVisitId(null); }}
-                              >
-                                <option value="">{t("Seleccionar cliente")}</option>
-                                {activeCompanies.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </label>
+                          <div className="mt-4">
+                            <p className="text-sm font-semibold text-app-text">Cliente</p>
+                            <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-app-border bg-app-shell/60 px-3 py-3 text-sm font-semibold text-app-text">
+                              <Store className="size-4 shrink-0 text-app-accent" />
+                              <span className="min-w-0 truncate">
+                                {pendingOrderCompanyName.trim() ||
+                                  companies.find((c) => c.id === companyId)?.name ||
+                                  "—"}
+                              </span>
+                            </div>
+                          </div>
                           <div className="mt-5 flex flex-col gap-2">
                             <button
                               onClick={() => setCartOpen(false)}
