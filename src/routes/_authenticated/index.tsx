@@ -51,7 +51,7 @@ import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 import { manageZoneFn } from "@/lib/zones.functions";
 import { deleteCompanyFn } from "@/lib/companies.functions";
-import { saveRouteStopsOrderFn } from "@/lib/routes.functions";
+import { createRouteFn, saveRouteStopsOrderFn } from "@/lib/routes.functions";
 import {
   RouteStopOrderEditor,
   RouteStopOrderList,
@@ -139,6 +139,7 @@ function Workspace() {
   const completeOrderServer = useServerFn(completeOrderFn);
   const manageZoneServer = useServerFn(manageZoneFn);
   const deleteCompanyServer = useServerFn(deleteCompanyFn);
+  const createRouteServer = useServerFn(createRouteFn);
   const saveRouteStopsOrderServer = useServerFn(saveRouteStopsOrderFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
@@ -830,39 +831,138 @@ function Workspace() {
   }
 
   async function createRoute() {
-    if (!assignedUser || !routeCompanyIds.length) {
+    const uniqueCompanyIds = Array.from(new Set(routeCompanyIds.filter(Boolean)));
+    if (!assignedUser || !uniqueCompanyIds.length) {
       toast.error(t("Escolha o responsável e pelo menos um cliente."));
       return;
     }
+    const existingRoute = routes.find((r) => r.route_date === routeDate) ?? null;
+    const replaceExisting = Boolean(existingRoute);
     setBusy(true);
+    let createdRouteId: string | null = null;
     try {
-      const { data: route, error } = await supabase
-        .from("daily_routes")
-        .insert({
-          route_date: routeDate,
-          assigned_user_id: assignedUser,
-          created_by: userId,
-          notes: routeName.trim() || null,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-      const { error: visitsError } = await supabase.from("route_visits").insert(
-        routeCompanyIds.map((id, index) => ({
-          route_id: route.id,
-          company_id: id,
-          position: index,
-        })),
-      );
-      if (visitsError) throw visitsError;
+      const serverResult = await createRouteServer({
+        data: {
+          routeDate,
+          assignedUserId: assignedUser,
+          name: routeName.trim() || null,
+          companyIds: uniqueCompanyIds,
+          replaceExisting,
+        },
+      });
+
+      let updated = false;
+      if (serverResult.mode === "server") {
+        updated = serverResult.updated;
+      } else {
+        const now = new Date().toISOString();
+        if (!existingRoute) {
+          const effectiveCreatorId = userId || (await supabase.auth.getUser()).data.user?.id || "";
+          const { data: route, error } = await supabase
+            .from("daily_routes")
+            .insert({
+              route_date: routeDate,
+              assigned_user_id: assignedUser,
+              created_by: effectiveCreatorId,
+              notes: routeName.trim() || null,
+            })
+            .select()
+            .single();
+          if (error) throw error;
+          createdRouteId = route.id;
+          const { error: visitsError } = await supabase.from("route_visits").insert(
+            uniqueCompanyIds.map((id, index) => ({
+              route_id: route.id,
+              company_id: id,
+              position: index,
+            })),
+          );
+          if (visitsError) throw visitsError;
+          createdRouteId = null;
+        } else {
+          updated = true;
+          const { error: updateErr } = await supabase
+            .from("daily_routes")
+            .update({
+              assigned_user_id: assignedUser,
+              notes: routeName.trim() || existingRoute.notes,
+              updated_at: now,
+            })
+            .eq("id", existingRoute.id);
+          if (updateErr) throw updateErr;
+
+          const existingList = routeVisits
+            .filter((v) => v.route_id === existingRoute.id)
+            .sort((a, b) => a.position - b.position);
+          const existingByCompany = new Map(existingList.map((row) => [row.company_id, row]));
+          const lockedCompanyIds = existingList
+            .filter((row) => toRouteStopStatus(row.status, row.notes) === "concluida")
+            .map((row) => row.company_id);
+          const mergedCompanyIds = [
+            ...lockedCompanyIds,
+            ...uniqueCompanyIds.filter((id) => !lockedCompanyIds.includes(id)),
+          ];
+          const mergedSet = new Set(mergedCompanyIds);
+
+          for (const row of existingList) {
+            if (
+              !mergedSet.has(row.company_id) &&
+              toRouteStopStatus(row.status, row.notes) !== "concluida"
+            ) {
+              const { error: delErr } = await supabase
+                .from("route_visits")
+                .delete()
+                .eq("id", row.id);
+              if (delErr) throw delErr;
+            }
+          }
+
+          for (let index = 0; index < mergedCompanyIds.length; index += 1) {
+            const cId = mergedCompanyIds[index];
+            if (!cId) continue;
+            const current = existingByCompany.get(cId);
+            if (current) {
+              if (current.position !== index) {
+                const { error: posErr } = await supabase
+                  .from("route_visits")
+                  .update({ position: index, updated_at: now })
+                  .eq("id", current.id);
+                if (posErr) throw posErr;
+              }
+            } else {
+              const { error: insErr } = await supabase.from("route_visits").insert({
+                route_id: existingRoute.id,
+                company_id: cId,
+                position: index,
+              });
+              if (insErr) throw insErr;
+            }
+          }
+        }
+      }
+
       setRouteCompanyIds([]);
       setRouteName("");
       setRouteZoneFilterId("");
       setShowRouteForm(false);
-      toast.success(t("Rota diária atribuída."));
+      toast.success(
+        updated ? "Rota do dia actualizada com sucesso." : t("Rota diária atribuída."),
+      );
       await loadData();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível criar a rota.");
+      if (createdRouteId) {
+        await supabase.from("daily_routes").delete().eq("id", createdRouteId);
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : error &&
+              typeof error === "object" &&
+              "message" in error &&
+              typeof (error as { message: unknown }).message === "string"
+            ? (error as { message: string }).message
+            : "Não foi possível criar a rota.";
+      toast.error(message);
     } finally {
       setBusy(false);
     }
@@ -3047,73 +3147,87 @@ function Workspace() {
                         />
                       </label>
                     </div>
-                    {isAdmin && showRouteForm && (
-                      <div className="app-card space-y-4 p-4 sm:p-5">
-                        <div>
-                          <h3 className="font-bold">{t("Atribuir rota diária")}</h3>
-                          <p className="text-xs text-app-muted">
-                            A zona é apenas um filtro de apoio. A ordem das paragens é definida explicitamente na lista à direita.
-                          </p>
-                        </div>
-                        <div className="grid gap-3 md:grid-cols-2">
-                          <label className="text-xs font-semibold text-app-text">
-                            Nome do plano de visita (opcional)
-                            <input
-                              type="text"
-                              className="app-input mt-1.5 py-2"
-                              placeholder="Ex.: Baixa & Polana — Manhã"
-                              value={routeName}
-                              onChange={(e) => setRouteName(e.target.value)}
-                            />
-                          </label>
-                          <label className="text-xs font-semibold text-app-text">
-                            Vendedor responsável
-                            <select
-                              className="app-select mt-1.5 w-full py-2.5"
-                              value={assignedUser}
-                              onChange={(e) => setAssignedUser(e.target.value)}
+                    {isAdmin && showRouteForm && (() => {
+                      const existingRouteForDate = routes.find((r) => r.route_date === routeDate) ?? null;
+                      return (
+                        <div className="app-card space-y-4 p-4 sm:p-5">
+                          <div>
+                            <h3 className="font-bold">
+                              {existingRouteForDate
+                                ? `Actualizar rota de ${routeDate}`
+                                : t("Atribuir rota diária")}
+                            </h3>
+                            <p className="text-xs text-app-muted">
+                              A zona é apenas um filtro de apoio. A ordem das paragens é definida explicitamente na lista à direita.
+                            </p>
+                          </div>
+                          {existingRouteForDate && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                              Já existe uma rota atribuída para <strong>{routeDate}</strong>. Ao guardar, as paragens desta data serão actualizadas mantendo as visitas já concluídas.
+                            </div>
+                          )}
+                          <div className="grid gap-3 md:grid-cols-2">
+                            <label className="text-xs font-semibold text-app-text">
+                              Nome do plano de visita (opcional)
+                              <input
+                                type="text"
+                                className="app-input mt-1.5 py-2"
+                                placeholder="Ex.: Baixa & Polana — Manhã"
+                                value={routeName}
+                                onChange={(e) => setRouteName(e.target.value)}
+                              />
+                            </label>
+                            <label className="text-xs font-semibold text-app-text">
+                              Vendedor responsável
+                              <select
+                                className="app-select mt-1.5 w-full py-2.5"
+                                value={assignedUser}
+                                onChange={(e) => setAssignedUser(e.target.value)}
+                              >
+                                <option value="">{t("Seleccionar responsável")}</option>
+                                {users
+                                  .filter((u) => u.active && !u.isAdmin)
+                                  .map((u) => (
+                                    <option key={u.id} value={u.id}>
+                                      {u.username}
+                                    </option>
+                                  ))}
+                              </select>
+                            </label>
+                          </div>
+                          <RouteStopOrderEditor
+                            clients={activeCompanies}
+                            zones={zones.filter((zone) => zone.active)}
+                            selectedClientIds={routeCompanyIds}
+                            onChangeSelectedClientIds={setRouteCompanyIds}
+                            zoneFilterId={routeZoneFilterId}
+                            onChangeZoneFilterId={setRouteZoneFilterId}
+                          />
+                          <div className="flex flex-wrap justify-end gap-2 border-t border-app-border pt-4">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowRouteForm(false);
+                                setRouteCompanyIds([]);
+                                setRouteName("");
+                              }}
+                              className="app-secondary-button"
                             >
-                              <option value="">{t("Seleccionar responsável")}</option>
-                              {users
-                                .filter((u) => u.active && !u.isAdmin)
-                                .map((u) => (
-                                  <option key={u.id} value={u.id}>
-                                    {u.username}
-                                  </option>
-                                ))}
-                            </select>
-                          </label>
+                              {t("Cancelar")}
+                            </button>
+                            <button
+                              disabled={busy || !assignedUser || !routeCompanyIds.length}
+                              onClick={() => void createRoute()}
+                              className="app-button disabled:opacity-50"
+                            >
+                              {existingRouteForDate
+                                ? `Actualizar rota (${routeCompanyIds.length})`
+                                : `Publicar rota (${routeCompanyIds.length})`}
+                            </button>
+                          </div>
                         </div>
-                        <RouteStopOrderEditor
-                          clients={activeCompanies}
-                          zones={zones.filter((zone) => zone.active)}
-                          selectedClientIds={routeCompanyIds}
-                          onChangeSelectedClientIds={setRouteCompanyIds}
-                          zoneFilterId={routeZoneFilterId}
-                          onChangeZoneFilterId={setRouteZoneFilterId}
-                        />
-                        <div className="flex flex-wrap justify-end gap-2 border-t border-app-border pt-4">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowRouteForm(false);
-                              setRouteCompanyIds([]);
-                              setRouteName("");
-                            }}
-                            className="app-secondary-button"
-                          >
-                            {t("Cancelar")}
-                          </button>
-                          <button
-                            disabled={busy || !assignedUser || !routeCompanyIds.length}
-                            onClick={() => void createRoute()}
-                            className="app-button disabled:opacity-50"
-                          >
-                            Publicar rota ({routeCompanyIds.length})
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                     {routes
                       .filter(
                         (r) =>
