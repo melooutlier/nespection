@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Bell,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -51,7 +52,7 @@ import { HorizontalBrandStrip } from "@/components/horizontal-brand-strip";
 import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 import { manageZoneFn } from "@/lib/zones.functions";
 import { deleteCompanyFn } from "@/lib/companies.functions";
-import { createRouteFn, saveRouteStopsOrderFn } from "@/lib/routes.functions";
+import { createRouteFn, rescheduleVisitFn, saveRouteStopsOrderFn } from "@/lib/routes.functions";
 import {
   RouteStopOrderEditor,
   RouteStopOrderList,
@@ -141,6 +142,7 @@ function Workspace() {
   const deleteCompanyServer = useServerFn(deleteCompanyFn);
   const createRouteServer = useServerFn(createRouteFn);
   const saveRouteStopsOrderServer = useServerFn(saveRouteStopsOrderFn);
+  const rescheduleVisitServer = useServerFn(rescheduleVisitFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -158,6 +160,9 @@ function Workspace() {
   const [subzoneClientSearch, setSubzoneClientSearch] = useState("");
   const [activeReportOrderId, setActiveReportOrderId] = useState<string | null>(null);
   const [activeReportVisitId, setActiveReportVisitId] = useState<string | null>(null);
+  const [rescheduleModalOpen, setRescheduleModalOpen] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduleAssignedUser, setRescheduleAssignedUser] = useState("");
   const [reportIdSearch, setReportIdSearch] = useState("");
   const [reportPage, setReportPage] = useState(1);
   const [showRouteForm, setShowRouteForm] = useState(false);
@@ -1127,6 +1132,114 @@ function Workspace() {
     setVisitNote("");
   }
 
+  async function handleRescheduleVisit(sourceVisit: RouteVisit) {
+    const targetDate = rescheduleDate.trim();
+    const assignedUserId = rescheduleAssignedUser.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      toast.error("Seleccione uma data válida para reagendar.");
+      return;
+    }
+    if (!assignedUserId) {
+      toast.error("Escolha o vendedor responsável para a nova data.");
+      return;
+    }
+    setBusy(true);
+    let createdRouteId: string | null = null;
+    try {
+      const serverResult = await rescheduleVisitServer({
+        data: {
+          sourceVisitId: sourceVisit.id,
+          targetDate,
+          assignedUserId,
+        },
+      });
+
+      let alreadyScheduled = false;
+      if (serverResult.mode === "server") {
+        alreadyScheduled = serverResult.alreadyScheduled;
+      } else {
+        const now = new Date().toISOString();
+        let targetRoute = routes.find((r) => r.route_date === targetDate) ?? null;
+        if (!targetRoute) {
+          const effectiveCreatorId = userId || (await supabase.auth.getUser()).data.user?.id || "";
+          const { data: insertedRoute, error: insertRouteError } = await supabase
+            .from("daily_routes")
+            .insert({
+              route_date: targetDate,
+              assigned_user_id: assignedUserId,
+              created_by: effectiveCreatorId,
+              notes: null,
+            })
+            .select("*")
+            .single();
+          if (insertRouteError || !insertedRoute) throw insertRouteError ?? new Error("Erro ao criar rota.");
+          targetRoute = insertedRoute;
+          createdRouteId = insertedRoute.id;
+        }
+
+        const existingTargetStops = routeVisits.filter((v) => v.route_id === targetRoute.id);
+        const alreadyInRoute = existingTargetStops.some(
+          (v) => v.company_id === sourceVisit.company_id,
+        );
+        alreadyScheduled = alreadyInRoute;
+        if (!alreadyInRoute) {
+          const nextPosition = existingTargetStops.length
+            ? Math.max(...existingTargetStops.map((v) => v.position)) + 1
+            : 0;
+          const { error: insertVisitError } = await supabase.from("route_visits").insert({
+            route_id: targetRoute.id,
+            company_id: sourceVisit.company_id,
+            position: nextPosition,
+            status: "planned",
+            notes: "Reagendada da visita anterior.",
+          });
+          if (insertVisitError) throw insertVisitError;
+        }
+        createdRouteId = null;
+
+        const currentNote = sourceVisit.notes ?? "";
+        const marker = `Reagendada para ${targetDate}`;
+        const updatedSourceNote = currentNote.includes(marker)
+          ? currentNote
+          : currentNote.trim()
+            ? `${currentNote.trim()}\n[${marker}]`
+            : `[desfecho:reagendar] [${marker}]`;
+        await supabase
+          .from("route_visits")
+          .update({ notes: updatedSourceNote, updated_at: now })
+          .eq("id", sourceVisit.id);
+      }
+
+      setRescheduleModalOpen(false);
+      setActiveReportVisitId(null);
+      setRouteDate(targetDate);
+      setShowRouteForm(false);
+      await loadData();
+      setPage("routes");
+      toast.success(
+        alreadyScheduled
+          ? `Este cliente já estava na rota de ${targetDate}.`
+          : `Visita reagendada para ${targetDate}! Pode adicionar clientes ou ajustar a ordem na rota.`,
+      );
+    } catch (error) {
+      if (createdRouteId) {
+        await supabase.from("daily_routes").delete().eq("id", createdRouteId);
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : error &&
+              typeof error === "object" &&
+              "message" in error &&
+              typeof (error as { message: unknown }).message === "string"
+            ? (error as { message: string }).message
+            : "Não foi possível reagendar a visita.";
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function updateRouteVisit(
     visit: RouteVisit,
     status: RouteVisit["status"],
@@ -1903,6 +2016,7 @@ function Workspace() {
     if (target === "history" || page === "history") {
       setActiveReportOrderId(null);
       setActiveReportVisitId(null);
+      setRescheduleModalOpen(false);
       setReportIdSearch("");
       setReportPage(1);
     }
@@ -3135,7 +3249,25 @@ function Workspace() {
                             Gerir zonas
                           </button>
                           <button
-                            onClick={() => setShowRouteForm((value) => !value)}
+                            onClick={() => {
+                              setShowRouteForm((value) => {
+                                const next = !value;
+                                if (next) {
+                                  const existingForDay = routes.find((r) => r.route_date === routeDate);
+                                  if (existingForDay) {
+                                    setAssignedUser(existingForDay.assigned_user_id);
+                                    setRouteName(existingForDay.notes ?? "");
+                                    setRouteCompanyIds(
+                                      routeVisits
+                                        .filter((v) => v.route_id === existingForDay.id)
+                                        .sort((a, b) => a.position - b.position)
+                                        .map((v) => v.company_id),
+                                    );
+                                  }
+                                }
+                                return next;
+                              });
+                            }}
                             className="app-button"
                           >
                             <Plus className="size-4" />
@@ -5560,7 +5692,10 @@ function Workspace() {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setActiveReportVisitId(null)}
+                            onClick={() => {
+                              setActiveReportVisitId(null);
+                              setRescheduleModalOpen(false);
+                            }}
                             className="app-secondary-button min-h-9 px-3 text-xs"
                           >
                             <ArrowLeft className="size-3.5" />
@@ -5615,16 +5750,91 @@ function Workspace() {
                                 )}
                               </div>
                             </div>
-                            <span
-                              className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-                                parsedVisit.outcome === "reagendar"
-                                  ? "bg-amber-50 text-amber-800"
-                                  : "bg-muted text-app-muted"
-                              }`}
-                            >
-                              {outcomeLabel}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                                  parsedVisit.outcome === "reagendar"
+                                    ? "bg-amber-50 text-amber-800"
+                                    : "bg-muted text-app-muted"
+                                }`}
+                              >
+                                {outcomeLabel}
+                              </span>
+                              {isAdmin && parsedVisit.outcome === "reagendar" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const tomorrow = new Date(Date.now() + 86400000)
+                                      .toISOString()
+                                      .slice(0, 10);
+                                    const defaultOwner =
+                                      linkedRoute?.assigned_user_id ??
+                                      users.find((u) => u.active && !u.isAdmin)?.id ??
+                                      "";
+                                    setRescheduleDate(tomorrow);
+                                    setRescheduleAssignedUser(defaultOwner);
+                                    setRescheduleModalOpen(true);
+                                  }}
+                                  className="app-button min-h-9 gap-1.5 px-3.5 text-xs sm:text-sm"
+                                >
+                                  <CalendarPlus className="size-4" />
+                                  Reagendar
+                                </button>
+                              )}
+                            </div>
                           </div>
+
+                          {rescheduleModalOpen && isAdmin && parsedVisit.outcome === "reagendar" && (
+                            <div className="border-b border-app-border bg-emerald-50/40 px-5 py-4 sm:px-6">
+                              <div className="flex flex-wrap items-end gap-3">
+                                <label className="min-w-[170px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
+                                  Nova data da rota
+                                  <input
+                                    type="date"
+                                    className="app-input mt-1.5 block py-2"
+                                    value={rescheduleDate}
+                                    onChange={(e) => setRescheduleDate(e.target.value)}
+                                  />
+                                </label>
+                                <label className="min-w-[190px] flex-1 text-xs font-semibold text-app-text sm:flex-none">
+                                  Vendedor responsável
+                                  <select
+                                    className="app-select mt-1.5 block w-full py-2.5"
+                                    value={rescheduleAssignedUser}
+                                    onChange={(e) => setRescheduleAssignedUser(e.target.value)}
+                                  >
+                                    <option value="">{t("Seleccionar responsável")}</option>
+                                    {users
+                                      .filter((u) => u.active && !u.isAdmin)
+                                      .map((u) => (
+                                        <option key={u.id} value={u.id}>
+                                          {u.username}
+                                        </option>
+                                      ))}
+                                  </select>
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={busy || !rescheduleDate || !rescheduleAssignedUser}
+                                  onClick={() => void handleRescheduleVisit(activeReportVisit)}
+                                  className="app-button min-h-[42px] px-4 text-xs sm:text-sm disabled:opacity-50"
+                                >
+                                  {busy ? "A guardar…" : "Guardar reagendamento"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setRescheduleModalOpen(false)}
+                                  className="app-secondary-button min-h-[42px] px-3.5 text-xs sm:text-sm"
+                                >
+                                  {t("Cancelar")}
+                                </button>
+                              </div>
+                              <p className="mt-2 text-xs text-app-muted">
+                                O cliente será adicionado à rota dessa data (criando-a se ainda não existir) para poder juntar mais clientes e ajustar a ordem.
+                              </p>
+                            </div>
+                          )}
 
                           <div className="grid gap-4 border-b border-app-border bg-app-shell/40 px-5 py-4 sm:grid-cols-2 sm:px-6">
                             <div>
@@ -5872,7 +6082,7 @@ function Workspace() {
                   };
                   const reportIdQuery = reportIdSearch.trim().toLowerCase();
                   const filteredReportOrders =
-                    historyStatus === "no_order"
+                    historyStatus === "no_order" || historyStatus === "reagendar"
                       ? []
                       : reportIdQuery
                         ? reportOrders.filter((order) => {
@@ -5885,8 +6095,17 @@ function Workspace() {
                           })
                         : reportOrders;
                   const filteredReportVisits =
-                    historyStatus === "all" || historyStatus === "no_order"
+                    historyStatus === "all" ||
+                    historyStatus === "no_order" ||
+                    historyStatus === "reagendar"
                       ? closedNoOrderVisits.filter((visit) => {
+                          const parsedForFilter = parseVisitNoteOutcome(visit.notes);
+                          if (
+                            historyStatus === "reagendar" &&
+                            parsedForFilter.outcome !== "reagendar"
+                          ) {
+                            return false;
+                          }
                           const visitDay = (
                             visit.completed_at ??
                             visit.updated_at ??
@@ -6039,6 +6258,7 @@ function Workspace() {
                             <option value="completed">{t("Concluídas")}</option>
                             <option value="cancelled">{t("Canceladas")}</option>
                             <option value="no_order">Visitas sem encomenda</option>
+                            <option value="reagendar">Reagendar visita</option>
                           </select>
                         </label>
                         <label className="min-w-[160px] flex-1 text-xs font-semibold text-app-text sm:flex-none">

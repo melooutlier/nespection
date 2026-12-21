@@ -290,3 +290,152 @@ export async function saveRouteStopsOrderOnServer(
 
   return { mode: "server", routeId: input.routeId };
 }
+
+export interface RescheduleVisitInput {
+  sourceVisitId: string;
+  targetDate: string;
+  assignedUserId: string;
+}
+
+export type RescheduleVisitResult =
+  | { mode: "client" }
+  | {
+      mode: "server";
+      route: Tables<"daily_routes">;
+      visit: Tables<"route_visits"> | null;
+      alreadyScheduled: boolean;
+    };
+
+export async function rescheduleVisitOnServer(
+  userId: string,
+  input: RescheduleVisitInput,
+): Promise<RescheduleVisitResult> {
+  if (!process.env["SUPABASE_URL"] || !process.env["SUPABASE_SERVICE_ROLE_KEY"]) {
+    return { mode: "client" };
+  }
+
+  await requireAdminOnServer(userId);
+
+  const targetDate = input.targetDate.trim();
+  const assignedUserId = input.assignedUserId.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new Error("Seleccione uma data válida para o reagendamento.");
+  }
+  if (!assignedUserId) {
+    throw new Error("Escolha o vendedor responsável pela nova data.");
+  }
+
+  const { data: sourceVisit, error: sourceError } = await supabaseAdmin
+    .from("route_visits")
+    .select("*")
+    .eq("id", input.sourceVisitId)
+    .maybeSingle();
+
+  if (sourceError || !sourceVisit) {
+    throw new Error("Visita original não encontrada.");
+  }
+
+  const now = new Date().toISOString();
+  const { data: existingRoute, error: routeLookupError } = await supabaseAdmin
+    .from("daily_routes")
+    .select("*")
+    .eq("route_date", targetDate)
+    .maybeSingle();
+
+  if (routeLookupError) {
+    throw mapRouteError(routeLookupError, "Não foi possível verificar a rota da nova data.");
+  }
+
+  let targetRoute = existingRoute;
+  let createdNewRoute = false;
+
+  if (!targetRoute) {
+    const { data: insertedRoute, error: insertRouteError } = await supabaseAdmin
+      .from("daily_routes")
+      .insert({
+        route_date: targetDate,
+        assigned_user_id: assignedUserId,
+        created_by: userId,
+        notes: null,
+      })
+      .select("*")
+      .single();
+
+    if (insertRouteError || !insertedRoute) {
+      throw mapRouteError(insertRouteError ?? {}, "Não foi possível criar a rota para a nova data.");
+    }
+    targetRoute = insertedRoute;
+    createdNewRoute = true;
+  }
+
+  const { data: targetVisits, error: targetVisitsError } = await supabaseAdmin
+    .from("route_visits")
+    .select("*")
+    .eq("route_id", targetRoute.id)
+    .order("position", { ascending: true });
+
+  if (targetVisitsError) {
+    if (createdNewRoute) {
+      await supabaseAdmin.from("daily_routes").delete().eq("id", targetRoute.id);
+    }
+    throw mapRouteError(targetVisitsError, "Não foi possível consultar as paragens da nova data.");
+  }
+
+  const existingStop = (targetVisits ?? []).find(
+    (stop) => stop.company_id === sourceVisit.company_id,
+  );
+
+  let scheduledVisit: Tables<"route_visits"> | null = existingStop ?? null;
+  let alreadyScheduled = Boolean(existingStop);
+
+  if (!existingStop) {
+    const nextPosition = (targetVisits ?? []).length
+      ? Math.max(...(targetVisits ?? []).map((stop) => stop.position)) + 1
+      : 0;
+
+    const { data: insertedVisit, error: insertVisitError } = await supabaseAdmin
+      .from("route_visits")
+      .insert({
+        route_id: targetRoute.id,
+        company_id: sourceVisit.company_id,
+        position: nextPosition,
+        status: "planned",
+        notes: `Reagendada da visita anterior.`,
+      })
+      .select("*")
+      .single();
+
+    if (insertVisitError || !insertedVisit) {
+      if (createdNewRoute) {
+        await supabaseAdmin.from("daily_routes").delete().eq("id", targetRoute.id);
+      }
+      throw mapRouteError(
+        insertVisitError ?? {},
+        "Não foi possível adicionar o cliente à rota da nova data.",
+      );
+    }
+    scheduledVisit = insertedVisit;
+    alreadyScheduled = false;
+  }
+
+  // Record a clear trace on the original closed visit without altering its outcome tag.
+  const currentNote = sourceVisit.notes ?? "";
+  const rescheduleMarker = `Reagendada para ${targetDate}`;
+  const updatedSourceNote = currentNote.includes(rescheduleMarker)
+    ? currentNote
+    : currentNote.trim()
+      ? `${currentNote.trim()}\n[${rescheduleMarker}]`
+      : `[desfecho:reagendar] [${rescheduleMarker}]`;
+
+  await supabaseAdmin
+    .from("route_visits")
+    .update({ notes: updatedSourceNote, updated_at: now })
+    .eq("id", sourceVisit.id);
+
+  return {
+    mode: "server",
+    route: targetRoute,
+    visit: scheduledVisit,
+    alreadyScheduled,
+  };
+}
