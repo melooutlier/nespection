@@ -21,8 +21,11 @@ import {
   X,
   BarChart3,
   Building2,
+  CalendarDays,
   ChevronRight,
   ClipboardList,
+  FileText,
+  History,
   Languages,
   LayoutDashboard,
   LayoutGrid,
@@ -34,6 +37,7 @@ import {
   Users,
   Pencil,
   Trash2,
+  Warehouse,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -74,6 +78,35 @@ import {
   type RouteStopStatus,
   type VisitOutcome,
 } from "@/lib/domain-architecture";
+import { OperationsCalendar } from "@/components/operations-calendar";
+import { InvoiceDocumentModal } from "@/components/invoice-document-modal";
+import { OrderWorkflowTimeline } from "@/components/order-workflow-timeline";
+import { CompanyHistoryModal } from "@/components/company-history-modal";
+import { WarehouseStockLogsPanel } from "@/components/warehouse-stock-logs-panel";
+import {
+  createAuditLogEntry,
+  encodeOrderMetaNote,
+  formatInvoiceNumber,
+  getEffectiveOperationalRole,
+  getStageDef,
+  getStockVisibility,
+  isWarehouseRole,
+  loadAuditLogs,
+  loadOperationalRoleMap,
+  loadStockMap,
+  operationalRoleLabel,
+  parseOrderMetaNote,
+  resolveOrderStage,
+  saveAuditLogs,
+  saveOperationalRoleMap,
+  saveStockMap,
+  type AuditLogCategory,
+  type AuditLogEntry,
+  type OperationalRole,
+  type OrderMeta,
+  type OrderStageId,
+  type StockRecord,
+} from "@/lib/operations-platform";
 
 type Company = Tables<"companies">;
 type Zone = Tables<"zones">;
@@ -104,7 +137,9 @@ type Page =
   | "categories"
   | "companies"
   | "users"
-  | "history";
+  | "history"
+  | "calendar"
+  | "operations";
 
 export const Route = createFileRoute("/_authenticated/")({
   validateSearch: (search: Record<string, unknown>): {
@@ -165,6 +200,11 @@ function Workspace() {
   const [rescheduleAssignedUser, setRescheduleAssignedUser] = useState("");
   const [reportIdSearch, setReportIdSearch] = useState("");
   const [reportPage, setReportPage] = useState(1);
+  const [roleMap, setRoleMap] = useState<Record<string, OperationalRole>>({});
+  const [stockMap, setStockMap] = useState<Record<string, StockRecord>>({});
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [historyCompany, setHistoryCompany] = useState<Company | null>(null);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [showRouteForm, setShowRouteForm] = useState(false);
   const [brandMenu, setBrandMenu] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
@@ -795,6 +835,12 @@ function Workspace() {
         });
         toast.success(t("Encomenda guardada com sucesso."));
       }
+      appendLog(
+        "encomenda",
+        "Encomenda submetida",
+        companies.find((entry) => entry.id === companyId)?.name || companyNameTrimmed || "Cliente",
+        `${cart.length} ${cart.length === 1 ? "artigo" : "artigos"}${completedFromVisitId ? " · a partir de visita" : " · encomenda direta"}`,
+      );
       await loadData();
     } catch (error) {
       if (draftOrderId) {
@@ -1974,7 +2020,262 @@ function Workspace() {
     }
   }
 
-  const visibleOrders = orders.filter((order) => isAdmin || order.created_by === userId);
+  useEffect(() => {
+    setRoleMap(loadOperationalRoleMap());
+    setStockMap(loadStockMap());
+    setAuditLogs(loadAuditLogs());
+  }, []);
+
+  const currentOperationalRole = getEffectiveOperationalRole(userId, isAdmin, roleMap);
+  const canViewExactStock = isAdmin || isWarehouseRole(currentOperationalRole);
+
+  const appendLog = useCallback(
+    (category: AuditLogCategory, action: string, target?: string, details?: string) => {
+      const entry = createAuditLogEntry({
+        actorId: userId || "sistema",
+        actorName: username || "Utilizador",
+        actorRole: getEffectiveOperationalRole(userId, isAdmin, roleMap),
+        category,
+        action,
+        target,
+        details,
+      });
+      setAuditLogs((current) => {
+        const next = [entry, ...current].slice(0, 500);
+        saveAuditLogs(next);
+        return next;
+      });
+    },
+    [userId, username, isAdmin, roleMap],
+  );
+
+  const getOrderTotalById = useCallback(
+    (orderId: string) => {
+      const items = orderItems.filter((item) => item.order_id === orderId);
+      return items.reduce((sum, item) => {
+        const product = item.product_id
+          ? products.find((entry) => entry.id === item.product_id)
+          : undefined;
+        const unitPrice = Number(product?.price ?? 0);
+        return sum + unitPrice * item.quantity;
+      }, 0);
+    },
+    [orderItems, products],
+  );
+
+  const chronologicalOrderIds = useMemo(() => {
+    const map = new Map<string, string>();
+    [...orders]
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .forEach((order, index) => {
+        map.set(order.id, `#${1001 + index}`);
+      });
+    return map;
+  }, [orders]);
+
+  const getGlobalOrderDisplayId = useCallback(
+    (order: Order) =>
+      chronologicalOrderIds.get(order.id) ?? `#${order.id.slice(0, 4).toUpperCase()}`,
+    [chronologicalOrderIds],
+  );
+
+  const getGlobalOrderSequence = useCallback(
+    (order: Order) => {
+      const label = chronologicalOrderIds.get(order.id);
+      const parsed = label ? Number(label.replace("#", "")) - 1000 : 1;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    },
+    [chronologicalOrderIds],
+  );
+
+  async function handleAdvanceOrderStage(
+    order: Order,
+    nextStage: OrderStageId,
+    note: string,
+    expectedDeliveryDate?: string,
+  ) {
+    setBusy(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+      const nextDef = getStageDef(nextStage);
+      const invoiceNumber =
+        meta.invoiceNumber ??
+        (nextStage === "faturado"
+          ? formatInvoiceNumber(getGlobalOrderSequence(order), order.created_at)
+          : undefined);
+      const nextMeta: OrderMeta = {
+        ...meta,
+        stage: nextStage,
+        ...(invoiceNumber ? { invoiceNumber } : {}),
+        ...(expectedDeliveryDate ? { expectedDeliveryDate } : {}),
+        timeline: [
+          ...(meta.timeline ?? []),
+          {
+            id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            stage: nextStage,
+            at: nowIso,
+            actorName: username || "Utilizador",
+            actorRole: currentOperationalRole,
+            ...(note.trim() ? { note: note.trim() } : {}),
+          },
+        ],
+      };
+      const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          notes: encodedNotes,
+          status: nextDef.dbStatus,
+          updated_at: nowIso,
+        })
+        .eq("id", order.id);
+      if (error) throw error;
+
+      setOrders((current) =>
+        current.map((entry) =>
+          entry.id === order.id
+            ? { ...entry, notes: encodedNotes, status: nextDef.dbStatus, updated_at: nowIso }
+            : entry,
+        ),
+      );
+
+      // Decrement stock automatically upon admin approval / invoicing
+      if (nextStage === "faturado") {
+        const itemsForOrder = orderItems.filter((item) => item.order_id === order.id);
+        if (itemsForOrder.length > 0) {
+          let changedCount = 0;
+          setStockMap((current) => {
+            const next = { ...current };
+            for (const item of itemsForOrder) {
+              if (!item.product_id || !next[item.product_id]) continue;
+              const rec = next[item.product_id]!;
+              next[item.product_id] = {
+                ...rec,
+                quantity: Math.max(0, rec.quantity - item.quantity),
+                updatedAt: nowIso,
+              };
+              changedCount += 1;
+            }
+            if (changedCount > 0) saveStockMap(next);
+            return next;
+          });
+          if (changedCount > 0) {
+            appendLog(
+              "stock",
+              "Stock deduzido por faturação",
+              invoiceNumber ?? getGlobalOrderDisplayId(order),
+              `${changedCount} ${changedCount === 1 ? "artigo actualizado" : "artigos actualizados"}`,
+            );
+          }
+        }
+      }
+
+      appendLog(
+        nextStage === "faturado" ? "fatura" : nextDef.step >= 5 && nextDef.step <= 8 ? "armazem" : "encomenda",
+        `Estado: ${nextDef.label}`,
+        getGlobalOrderDisplayId(order),
+        note.trim() || nextDef.description,
+      );
+      toast.success(`Encomenda actualizada para: ${nextDef.label}.`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível actualizar o estado da encomenda.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUpdateExpectedDelivery(order: Order, date: string) {
+    setBusy(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+      const nextMeta: OrderMeta = {
+        ...meta,
+        expectedDeliveryDate: date || undefined,
+      };
+      const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+      const { error } = await supabase
+        .from("orders")
+        .update({ notes: encodedNotes, updated_at: nowIso })
+        .eq("id", order.id);
+      if (error) throw error;
+      setOrders((current) =>
+        current.map((entry) =>
+          entry.id === order.id ? { ...entry, notes: encodedNotes, updated_at: nowIso } : entry,
+        ),
+      );
+      appendLog(
+        "encomenda",
+        "Data prevista de entrega definida",
+        getGlobalOrderDisplayId(order),
+        date || "Removida",
+      );
+      toast.success("Data prevista de entrega guardada.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível guardar a data prevista.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleSaveStock(productId: string, quantity: number, lowThreshold: number) {
+    const product = products.find((p) => p.id === productId);
+    const nowIso = new Date().toISOString();
+    setStockMap((current) => {
+      const next = {
+        ...current,
+        [productId]: { quantity, lowThreshold, updatedAt: nowIso },
+      };
+      saveStockMap(next);
+      return next;
+    });
+    appendLog(
+      "stock",
+      "Stock actualizado",
+      product?.name ?? productId,
+      `Qtd.: ${quantity} · Limite baixo: ${lowThreshold}`,
+    );
+    toast.success(`Stock de ${product?.name ?? "produto"} actualizado.`);
+  }
+
+  function handleChangeUserOperationalRole(targetUser: AppUser, nextRole: OperationalRole) {
+    setRoleMap((current) => {
+      const next = { ...current, [targetUser.id]: nextRole };
+      saveOperationalRoleMap(next);
+      return next;
+    });
+    appendLog(
+      "utilizador",
+      "Perfil operacional alterado",
+      targetUser.username,
+      operationalRoleLabel(nextRole),
+    );
+    toast.success(`Perfil de ${targetUser.username}: ${operationalRoleLabel(nextRole)}.`);
+  }
+
+  const visibleOrders = orders.filter((order) => {
+    if (isAdmin) return true;
+    if (isWarehouseRole(currentOperationalRole)) {
+      const stage = resolveOrderStage(order.status, order.notes);
+      return (
+        order.created_by === userId ||
+        [
+          "faturado",
+          "recebido_armazem",
+          "em_preparacao",
+          "pronto_entrega",
+          "saiu_entrega",
+          "concluido",
+        ].includes(stage)
+      );
+    }
+    return order.created_by === userId;
+  });
   const reportOrders = filterOrders(visibleOrders, {
     company: historyFilter, date: historyDate, status: historyStatus,
   });
@@ -1986,6 +2287,8 @@ function Workspace() {
         { id: "zones", label: "Zonas", icon: Building2 },
         { id: "routes", label: "Rotas", icon: RouteIcon },
         { id: "orders", label: "Encomendas", icon: ClipboardList },
+        { id: "calendar", label: "Calendário", icon: CalendarDays },
+        { id: "operations", label: "Armazém & Logs", icon: Warehouse },
         { id: "history", label: "Relatórios de Encomendas", icon: BarChart3 },
         { id: "users", label: "Utilizadores", icon: UserRound },
       ]
@@ -1993,6 +2296,10 @@ function Workspace() {
         { id: "home", label: "Início", icon: Home },
         { id: "orders", label: "Iniciar encomenda", icon: ClipboardList },
         { id: "routes", label: "Rotas", icon: RouteIcon },
+        { id: "calendar", label: "Calendário", icon: CalendarDays },
+        ...(isWarehouseRole(currentOperationalRole)
+          ? [{ id: "operations" as Page, label: "Armazém", icon: Warehouse }]
+          : []),
         { id: "history", label: "Relatórios", icon: BarChart3 },
       ];
 
@@ -2017,6 +2324,7 @@ function Workspace() {
       setActiveReportOrderId(null);
       setActiveReportVisitId(null);
       setRescheduleModalOpen(false);
+      setInvoiceModalOpen(false);
       setReportIdSearch("");
       setReportPage(1);
     }
@@ -2233,7 +2541,13 @@ function Workspace() {
                           Seleccione uma opção para continuar.
                         </p>
                       </div>
-                      <div className="grid w-full max-w-4xl grid-cols-1 gap-4 sm:gap-5 md:grid-cols-3">
+                      <div
+                        className={`grid w-full max-w-5xl grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 ${
+                          isWarehouseRole(currentOperationalRole)
+                            ? "lg:grid-cols-5"
+                            : "lg:grid-cols-4"
+                        }`}
+                      >
                         {[
                           {
                             id: "orders" as Page,
@@ -2249,6 +2563,24 @@ function Workspace() {
                             icon: RouteIcon,
                             iconWrap: "bg-app-blue/10 text-app-blue",
                           },
+                          {
+                            id: "calendar" as Page,
+                            title: "Calendário",
+                            subtitle: "Encomendas, entregas e visitas",
+                            icon: CalendarDays,
+                            iconWrap: "bg-sky-50 text-sky-700",
+                          },
+                          ...(isWarehouseRole(currentOperationalRole)
+                            ? [
+                                {
+                                  id: "operations" as Page,
+                                  title: "Armazém",
+                                  subtitle: "Receção, preparação e stock",
+                                  icon: Warehouse,
+                                  iconWrap: "bg-emerald-50 text-emerald-700",
+                                },
+                              ]
+                            : []),
                           {
                             id: "history" as Page,
                             title: "Relatórios",
@@ -3003,6 +3335,30 @@ function Workspace() {
                                     currency: "MZN",
                                   })}
                                 </p>
+                                {(() => {
+                                  const stockInfo = getStockVisibility(
+                                    stockMap[product.id],
+                                    canViewExactStock,
+                                  );
+                                  const showBadge =
+                                    stockInfo.tone !== "unset" || canViewExactStock;
+                                  if (!showBadge) return null;
+                                  return (
+                                    <p
+                                      className={`truncate text-[10px] font-semibold ${
+                                        stockInfo.tone === "out"
+                                          ? "text-destructive"
+                                          : stockInfo.tone === "low"
+                                            ? "text-amber-700"
+                                            : stockInfo.tone === "ok"
+                                              ? "text-emerald-700"
+                                              : "text-app-muted"
+                                      }`}
+                                    >
+                                      {stockInfo.label}
+                                    </p>
+                                  );
+                                })()}
                                 <div
                                   className={
                                     catalogView === "grid"
@@ -5353,6 +5709,15 @@ function Workspace() {
                                   <div className="flex items-center justify-center gap-2">
                                     <button
                                       type="button"
+                                      onClick={() => setHistoryCompany(company)}
+                                      title={`Histórico comercial de ${company.name}`}
+                                      aria-label={`Histórico de ${company.name}`}
+                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-app-text transition hover:bg-muted"
+                                    >
+                                      <History className="size-4" />
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => void toggleCompany(company)}
                                       className="app-secondary-button min-h-9 px-2.5 text-xs"
                                     >
@@ -5432,11 +5797,34 @@ function Workspace() {
                           <div className="min-w-0">
                             <p className="font-semibold text-app-text">{u.username}</p>
                             <p className="text-xs text-app-muted">
-                              {t(u.isAdmin ? "Administrador" : "Utilizador")} ·{" "}
-                              {t(u.active ? "Activo" : "Desactivado")}
+                              {u.isAdmin
+                                ? "Administrador"
+                                : operationalRoleLabel(
+                                    getEffectiveOperationalRole(u.id, false, roleMap),
+                                  )}{" "}
+                              · {t(u.active ? "Activo" : "Desactivado")}
                             </p>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!u.isAdmin && (
+                              <select
+                                aria-label={`Perfil operacional de ${u.username}`}
+                                className="app-select h-8 text-xs"
+                                value={getEffectiveOperationalRole(u.id, false, roleMap)}
+                                onChange={(e) =>
+                                  handleChangeUserOperationalRole(
+                                    u,
+                                    e.target.value as OperationalRole,
+                                  )
+                                }
+                              >
+                                <option value="vendedor">Vendedor</option>
+                                <option value="armazem_responsavel">
+                                  Responsável do Armazém
+                                </option>
+                                <option value="armazem_pessoal">Pessoal do Armazém</option>
+                              </select>
+                            )}
                             <button
                               onClick={() => {
                                 setEditingUser(u);
@@ -5879,8 +6267,13 @@ function Workspace() {
                     const linkedVisit = activeReportOrder.route_visit_id
                       ? routeVisits.find((visit) => visit.id === activeReportOrder.route_visit_id)
                       : undefined;
+                    const parsedOrderMeta = parseOrderMetaNote(activeReportOrder.notes);
+                    const currentOrderStage = resolveOrderStage(
+                      activeReportOrder.status,
+                      activeReportOrder.notes,
+                    );
                     const orderNotes =
-                      linkedVisit?.notes?.trim() || activeReportOrder.notes?.trim() || "";
+                      linkedVisit?.notes?.trim() || parsedOrderMeta.visibleNote || "";
                     const items = orderItems.filter(
                       (item) => item.order_id === activeReportOrder.id,
                     );
@@ -5974,6 +6367,24 @@ function Workspace() {
                                   {t("Marcar como concluída")}
                                 </button>
                               )}
+                              {(isAdmin ||
+                                [
+                                  "faturado",
+                                  "recebido_armazem",
+                                  "em_preparacao",
+                                  "pronto_entrega",
+                                  "saiu_entrega",
+                                  "concluido",
+                                ].includes(currentOrderStage)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setInvoiceModalOpen(true)}
+                                  className="app-secondary-button min-h-9 gap-1.5 px-3.5 text-xs sm:text-sm"
+                                >
+                                  <FileText className="size-3.5" />
+                                  Emitir Fatura
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void exportOrder(activeReportOrder)}
@@ -6065,7 +6476,65 @@ function Workspace() {
                               )}
                             </table>
                           </div>
+
+                          <OrderWorkflowTimeline
+                            orderId={activeReportOrder.id}
+                            orderCreatedAt={activeReportOrder.created_at}
+                            currentStage={currentOrderStage}
+                            meta={parsedOrderMeta.meta}
+                            currentRole={currentOperationalRole}
+                            busy={busy}
+                            onAdvanceStage={(nextStage, note, expectedDeliveryDate) =>
+                              handleAdvanceOrderStage(
+                                activeReportOrder,
+                                nextStage,
+                                note,
+                                expectedDeliveryDate,
+                              )
+                            }
+                            onUpdateExpectedDelivery={(date) =>
+                              handleUpdateExpectedDelivery(activeReportOrder, date)
+                            }
+                            onOpenInvoice={() => setInvoiceModalOpen(true)}
+                          />
                         </article>
+
+                        <InvoiceDocumentModal
+                          open={invoiceModalOpen}
+                          onClose={() => setInvoiceModalOpen(false)}
+                          invoiceNumber={
+                            parsedOrderMeta.meta.invoiceNumber ??
+                            formatInvoiceNumber(
+                              getGlobalOrderSequence(activeReportOrder),
+                              activeReportOrder.created_at,
+                            )
+                          }
+                          issueDate={activeReportOrder.created_at}
+                          clientName={reportCompany?.name ?? "Cliente"}
+                          clientAddress={reportCompany?.address}
+                          clientReference={reportCompany?.reference}
+                          zoneLabel={
+                            reportZone ? `${reportZone.area} · ${reportZone.name}` : null
+                          }
+                          sellerName={owner?.username}
+                          notes={orderNotes || null}
+                          items={exportRows.map((row) => ({
+                            code: String(row[0] ?? ""),
+                            description: String(row[1] ?? ""),
+                            quantity: Number(row[2] ?? 0),
+                            unit: String(row[3] ?? ""),
+                            unitPrice: Number(row[4] ?? 0),
+                          }))}
+                          onRecordPrint={(docType) =>
+                            appendLog(
+                              "fatura",
+                              `${docType} impressa / exportada PDF`,
+                              parsedOrderMeta.meta.invoiceNumber ??
+                                getGlobalOrderDisplayId(activeReportOrder),
+                              reportCompany?.name ?? "Cliente",
+                            )
+                          }
+                        />
                       </div>
                     );
                   }
@@ -6540,6 +7009,61 @@ function Workspace() {
                     </div>
                   );
                 })()}
+
+                {page === "calendar" && (
+                  <OperationsCalendar
+                    isAdmin={isAdmin}
+                    showBackHome={!isAdmin}
+                    currentUserId={userId}
+                    orders={orders}
+                    visits={routeVisits}
+                    routes={routes}
+                    companies={companies}
+                    users={users.map((u) => ({
+                      id: u.id,
+                      username: u.username,
+                      isAdmin: u.isAdmin,
+                    }))}
+                    getOrderDisplayId={getGlobalOrderDisplayId}
+                    getOrderTotal={getOrderTotalById}
+                    onOpenOrder={(orderId) => {
+                      setActiveReportVisitId(null);
+                      setActiveReportOrderId(orderId);
+                      setPage("history");
+                    }}
+                    onOpenVisit={(visitId) => {
+                      setActiveReportOrderId(null);
+                      setActiveReportVisitId(visitId);
+                      setPage("history");
+                    }}
+                    onBackHome={() => navigatePage("home")}
+                  />
+                )}
+
+                {page === "operations" && (isAdmin || isWarehouseRole(currentOperationalRole)) && (
+                  <WarehouseStockLogsPanel
+                    currentRole={currentOperationalRole}
+                    isAdmin={isAdmin}
+                    showBackHome={!isAdmin}
+                    orders={orders}
+                    companies={companies}
+                    products={products}
+                    stockMap={stockMap}
+                    auditLogs={auditLogs}
+                    busy={busy}
+                    getOrderDisplayId={getGlobalOrderDisplayId}
+                    onAdvanceOrderStage={(order, nextStage, note) =>
+                      handleAdvanceOrderStage(order, nextStage, note)
+                    }
+                    onOpenOrder={(orderId) => {
+                      setActiveReportVisitId(null);
+                      setActiveReportOrderId(orderId);
+                      setPage("history");
+                    }}
+                    onSaveStock={handleSaveStock}
+                    onBackHome={() => navigatePage("home")}
+                  />
+                )}
               </section>
             </div>
           </div>
@@ -6693,6 +7217,19 @@ function Workspace() {
         }}
         onCreateOrder={handleDrawerCreateOrder}
         onCompleteWithoutOrder={handleDrawerCompleteWithoutOrder}
+      />
+
+      <CompanyHistoryModal
+        open={Boolean(historyCompany)}
+        company={historyCompany}
+        zones={zones}
+        orders={orders}
+        visits={routeVisits}
+        routes={routes}
+        users={users.map((u) => ({ id: u.id, username: u.username }))}
+        getOrderDisplayId={getGlobalOrderDisplayId}
+        getOrderTotal={getOrderTotalById}
+        onClose={() => setHistoryCompany(null)}
       />
     </main>
   );
