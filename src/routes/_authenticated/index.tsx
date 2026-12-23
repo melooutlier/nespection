@@ -603,15 +603,15 @@ function Workspace() {
       setOrderItems(itemsRes.data ?? []);
       setRoutes(routesRes.data ?? []);
       setRouteVisits(routeVisitsRes.data ?? []);
-      const metaOperationalRole = normalizeOperationalRole(
-        auth.user.app_metadata?.["operational_role"],
-        admin,
-      );
-      setRoleMap((current) => {
-        const next = { ...current, [auth.user.id]: metaOperationalRole };
-        saveOperationalRoleMap(next);
-        return next;
-      });
+      const rawMetaOperationalRole = auth.user.app_metadata?.["operational_role"];
+      if (admin || typeof rawMetaOperationalRole === "string") {
+        const metaOperationalRole = normalizeOperationalRole(rawMetaOperationalRole, admin);
+        setRoleMap((current) => {
+          const next = { ...current, [auth.user.id]: metaOperationalRole };
+          saveOperationalRoleMap(next);
+          return next;
+        });
+      }
       if (admin) {
         const { data: userData, error: userError } = await supabase.functions.invoke<{
           users: AppUser[];
@@ -623,7 +623,7 @@ function Workspace() {
           const next = { ...current };
           for (const u of listedUsers) {
             const rawRole = (u as AppUser & { operationalRole?: string }).operationalRole;
-            if (u.isAdmin || rawRole) {
+            if (u.isAdmin || typeof rawRole === "string") {
               next[u.id] = normalizeOperationalRole(rawRole, u.isAdmin);
             }
           }

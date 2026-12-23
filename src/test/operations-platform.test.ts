@@ -24,6 +24,7 @@ import {
   resolveOrderStage,
   validateDeliveryConfirmation,
 } from "@/lib/operations-platform";
+import { createMockJwt, decodeMockJwt } from "@/integrations/supabase/mock-client";
 
 describe("operations-platform domain helpers & RBAC", () => {
   it("encodes and parses order workflow metadata without leaking JSON markers", () => {
@@ -329,5 +330,18 @@ describe("operations-platform domain helpers & RBAC", () => {
       "vendedor",
       "armazem_responsavel",
     ]);
+  });
+
+  it("preserves operationalRole in mock JWT tokens so Armazenista logins keep their role", () => {
+    const token = createMockJwt({
+      sub: "u-armazem-1",
+      username: "armazem_teste",
+      email: "u-armazem-1@users.maxi.local",
+      isAdmin: false,
+      operationalRole: "armazem_responsavel",
+    });
+    const decoded = decodeMockJwt(token);
+    expect(decoded?.operationalRole).toBe("armazem_responsavel");
+    expect(decoded?.isAdmin).toBe(false);
   });
 });

@@ -99,6 +99,21 @@ export function WarehouseStockLogsPanel({
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
   }, [orders, isAdmin]);
 
+  const awaitingAdminCount = useMemo(() => {
+    return orders.filter((order) => {
+      if (order.status === "draft") return false;
+      const stage = resolveOrderStage(order.status, order.notes);
+      const { meta } = parseOrderMetaNote(order.notes);
+      if (stage === "iniciado" || stage === "pendente_primavera" || stage === "pendente_aprovacao") {
+        return true;
+      }
+      if (stage === "faturado" && !meta.sentToWarehouseAt) {
+        return true;
+      }
+      return false;
+    }).length;
+  }, [orders]);
+
   const deliveryOrders = useMemo(() => {
     return orders
       .filter((order) => {
@@ -305,8 +320,21 @@ export function WarehouseStockLogsPanel({
               );
             })
           ) : (
-            <div className="px-5 py-12 text-center text-sm text-app-muted">
-              Não existem encomendas enviadas para o armazém neste momento.
+            <div className="space-y-1.5 px-5 py-12 text-center text-sm text-app-muted">
+              <p className="font-medium text-app-text">
+                Não existem encomendas enviadas para o armazém neste momento.
+              </p>
+              <p className="text-xs">
+                As encomendas aparecem aqui assim que o Administrador aprovar/faturar e clicar em{" "}
+                <span className="font-semibold">«Enviar ao Armazém»</span>.
+              </p>
+              {awaitingAdminCount > 0 && (
+                <p className="text-xs font-medium text-amber-700">
+                  {awaitingAdminCount === 1
+                    ? "Existe 1 encomenda ainda nas etapas 01–04 a aguardar envio pelo Administrador."
+                    : `Existem ${awaitingAdminCount} encomendas ainda nas etapas 01–04 a aguardar envio pelo Administrador.`}
+                </p>
+              )}
             </div>
           )}
         </div>

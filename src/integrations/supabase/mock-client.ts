@@ -528,11 +528,13 @@ export function decodeMockJwt(token: string): MockJwtPayload | null {
   try {
     const parsed = JSON.parse(decodeBase64Url(parts[1])) as Partial<MockJwtPayload>;
     if (!parsed.sub || !parsed.username) return null;
+    const isAdmin = Boolean(parsed.isAdmin);
     return {
       sub: parsed.sub,
       username: parsed.username,
       email: parsed.email ?? `${parsed.sub}@users.maxi.local`,
-      isAdmin: Boolean(parsed.isAdmin),
+      isAdmin,
+      operationalRole: normalizeMockRole(parsed.operationalRole, isAdmin),
     };
   } catch {
     return null;
@@ -578,18 +580,30 @@ function toSupabaseUser(payload: MockJwtPayload) {
   };
 }
 
-function ensureUserInState(state: MockDbState, payload: MockJwtPayload) {
-  if (!state.users.some((u) => u.id === payload.sub)) {
+function ensureUserInState(state: MockDbState, payload: MockJwtPayload): MockJwtPayload {
+  const existing = state.users.find((u) => u.id === payload.sub);
+  if (!existing) {
     state.users.push({
       id: payload.sub,
       email: payload.email,
       password: "",
       username: payload.username,
       isAdmin: payload.isAdmin,
+      operationalRole: normalizeMockRole(payload.operationalRole, payload.isAdmin),
       active: true,
       createdAt: nowIso(),
     });
   }
+  const effectiveUser = existing ?? state.users.find((u) => u.id === payload.sub);
+  const resolvedPayload: MockJwtPayload = effectiveUser
+    ? {
+        sub: effectiveUser.id,
+        username: effectiveUser.username,
+        email: effectiveUser.email,
+        isAdmin: effectiveUser.isAdmin,
+        operationalRole: normalizeMockRole(effectiveUser.operationalRole, effectiveUser.isAdmin),
+      }
+    : payload;
   const profiles = state.tables["user_profiles"] ?? [];
   if (!profiles.some((p) => p["user_id"] === payload.sub)) {
     profiles.push({ user_id: payload.sub, username: payload.username, created_at: nowIso() });
@@ -604,6 +618,7 @@ function ensureUserInState(state: MockDbState, payload: MockJwtPayload) {
   }
   state.tables["user_roles"] = roles;
   saveState(state);
+  return resolvedPayload;
 }
 
 class MockQueryBuilder {
@@ -863,8 +878,8 @@ export function createMockSupabaseClient(explicitUser?: MockJwtPayload): Supabas
         if (!session?.access_token) return { data: { user: null }, error: null };
         const payload = decodeMockJwt(session.access_token);
         if (!payload) return { data: { user: null }, error: null };
-        ensureUserInState(loadState(), payload);
-        return { data: { user: toSupabaseUser(payload) }, error: null };
+        const resolved = ensureUserInState(loadState(), payload);
+        return { data: { user: toSupabaseUser(resolved) }, error: null };
       },
       async getSession() {
         const session = getStoredSession();
@@ -873,8 +888,8 @@ export function createMockSupabaseClient(explicitUser?: MockJwtPayload): Supabas
       async setSession(tokens: { access_token: string; refresh_token: string }) {
         const payload = decodeMockJwt(tokens.access_token);
         if (!payload) return { data: { user: null, session: null }, error: { message: "Sessão inválida." } };
-        ensureUserInState(loadState(), payload);
-        const user = toSupabaseUser(payload);
+        const resolved = ensureUserInState(loadState(), payload);
+        const user = toSupabaseUser(resolved);
         const session = { ...tokens, user };
         setStoredSession(session);
         for (const listener of authListeners) listener("SIGNED_IN", session);
