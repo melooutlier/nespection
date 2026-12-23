@@ -6,6 +6,21 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const ALLOWED_OPERATIONAL_ROLES = new Set([
+  "vendedor",
+  "armazem_responsavel",
+  "armazem_pessoal",
+  "entrega",
+]);
+
+function normalizeOperationalRole(value: unknown, isAdmin: boolean): string {
+  if (isAdmin) return "admin";
+  if (typeof value === "string" && ALLOWED_OPERATIONAL_ROLES.has(value)) {
+    return value;
+  }
+  return "vendedor";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return Response.json({ error: "Método não permitido." }, { status: 405, headers: corsHeaders });
@@ -44,11 +59,16 @@ Deno.serve(async (req) => {
       const authById = new Map((authUsers?.users ?? []).map((user) => [user.id, user]));
       const users = (profiles ?? []).map((profile) => {
         const authUser = authById.get(profile.user_id);
+        const isAdminUser = (rolesByUser.get(profile.user_id) ?? []).includes("admin");
         return {
           id: profile.user_id,
           username: profile.username,
           createdAt: profile.created_at,
-          isAdmin: (rolesByUser.get(profile.user_id) ?? []).includes("admin"),
+          isAdmin: isAdminUser,
+          operationalRole: normalizeOperationalRole(
+            authUser?.app_metadata?.operational_role,
+            isAdminUser,
+          ),
           active: !authUser?.banned_until || new Date(authUser.banned_until) <= new Date(),
         };
       });
@@ -59,6 +79,7 @@ Deno.serve(async (req) => {
       const username = String(body.username ?? "");
       const password = String(body.password ?? "");
       const isAdmin = body.isAdmin === true;
+      const operationalRole = normalizeOperationalRole(body.operationalRole, isAdmin);
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,39}$/.test(username)) return Response.json({ error: "O nome de utilizador deve ter 3 a 40 caracteres e usar apenas letras, números, ponto, hífen ou underscore." }, { status: 400, headers: corsHeaders });
       if (password.length < 8) return Response.json({ error: "A palavra-passe inicial deve ter pelo menos 8 caracteres." }, { status: 400, headers: corsHeaders });
 
@@ -67,6 +88,7 @@ Deno.serve(async (req) => {
         password,
         email_confirm: true,
         user_metadata: { username, display_name: username },
+        app_metadata: { operational_role: operationalRole },
       });
       if (createError || !created.user) return Response.json({ error: createError?.message ?? "Não foi possível criar a conta." }, { status: 400, headers: corsHeaders });
 
@@ -82,7 +104,7 @@ Deno.serve(async (req) => {
         await admin.auth.admin.deleteUser(created.user.id);
         return Response.json({ error: roleError.message }, { status: 400, headers: corsHeaders });
       }
-      return Response.json({ user: { id: created.user.id, username, isAdmin, active: true } }, { headers: corsHeaders });
+      return Response.json({ user: { id: created.user.id, username, isAdmin, operationalRole, active: true } }, { headers: corsHeaders });
     }
 
     if (action === "delete") {
@@ -123,8 +145,20 @@ Deno.serve(async (req) => {
 
       const { data: existingUser, error: getUserError } = await admin.auth.admin.getUserById(userId);
       if (getUserError || !existingUser.user) return Response.json({ error: "Conta não encontrada." }, { status: 404, headers: corsHeaders });
+      const operationalRole = normalizeOperationalRole(
+        body.operationalRole ?? existingUser.user.app_metadata?.operational_role,
+        isAdmin,
+      );
       const { error: metadataError } = await admin.auth.admin.updateUserById(userId, {
-        user_metadata: { ...existingUser.user.user_metadata, username, display_name: username },
+        user_metadata: {
+          ...existingUser.user.user_metadata,
+          username,
+          display_name: username,
+        },
+        app_metadata: {
+          ...existingUser.user.app_metadata,
+          operational_role: operationalRole,
+        },
         ban_duration: active ? "none" : "876000h",
       });
       if (metadataError) return Response.json({ error: metadataError.message }, { status: 400, headers: corsHeaders });
@@ -136,7 +170,7 @@ Deno.serve(async (req) => {
         const { error } = await admin.from("user_roles").delete().eq("user_id", userId).eq("role", "admin");
         if (error) return Response.json({ error: error.message }, { status: 400, headers: corsHeaders });
       }
-      return Response.json({ user: { id: userId, username, isAdmin, active } }, { headers: corsHeaders });
+      return Response.json({ user: { id: userId, username, isAdmin, operationalRole, active } }, { headers: corsHeaders });
     }
 
     return Response.json({ error: "Acção inválida." }, { status: 400, headers: corsHeaders });

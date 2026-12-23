@@ -13,9 +13,12 @@ import {
   toRouteStopStatus,
 } from "@/lib/domain-architecture";
 import {
+  canUserViewOrderByRole,
+  deliveryConditionLabel,
   getStageDef,
   parseOrderMetaNote,
   resolveOrderStage,
+  type OperationalRole,
   type OrderStageId,
 } from "@/lib/operations-platform";
 
@@ -34,6 +37,8 @@ interface OperationsCalendarProps {
   isAdmin: boolean;
   showBackHome?: boolean;
   currentUserId: string;
+  currentRole?: OperationalRole;
+  canViewFinancials?: boolean;
   orders: Order[];
   visits: RouteVisit[];
   routes: DailyRoute[];
@@ -105,6 +110,8 @@ export function OperationsCalendar({
   isAdmin,
   showBackHome = false,
   currentUserId,
+  currentRole,
+  canViewFinancials = true,
   orders,
   visits,
   routes,
@@ -116,6 +123,7 @@ export function OperationsCalendar({
   onOpenVisit,
   onBackHome,
 }: OperationsCalendarProps) {
+  const effectiveRole: OperationalRole = currentRole ?? (isAdmin ? "admin" : "vendedor");
   const [mode, setMode] = useState<CalendarMode>("month");
   const [cursorDate, setCursorDate] = useState<Date>(() => new Date());
   const [companyFilter, setCompanyFilter] = useState("all");
@@ -142,7 +150,7 @@ export function OperationsCalendar({
 
     for (const order of orders) {
       if (order.status === "draft") continue;
-      if (!isAdmin && order.created_by !== currentUserId) continue;
+      if (!canUserViewOrderByRole({ role: effectiveRole, userId: currentUserId, order })) continue;
       if (companyFilter !== "all" && order.company_id !== companyFilter) continue;
       if (sellerFilter !== "all" && order.created_by !== sellerFilter) continue;
 
@@ -171,10 +179,12 @@ export function OperationsCalendar({
         minute: "2-digit",
       });
       const total = getOrderTotal(order.id);
-      const totalText = `${total.toLocaleString("pt-MZ", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })} MT`;
+      const totalText = canViewFinancials
+        ? `${total.toLocaleString("pt-MZ", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} MT`
+        : null;
 
       items.push({
         id: `ord-${order.id}`,
@@ -182,7 +192,7 @@ export function OperationsCalendar({
         dateKey,
         timeLabel,
         title: `${getOrderDisplayId(order)} · ${companyName}`,
-        subtitle: `${stageDef.label} · ${totalText}`,
+        subtitle: [stageDef.label, totalText].filter(Boolean).join(" · "),
         badge: stageDef.label,
         tone: stageTone(stage),
         targetId: order.id,
@@ -200,6 +210,23 @@ export function OperationsCalendar({
           tone: "sky",
           targetId: order.id,
           expectedDelivery: true,
+        });
+      }
+
+      if (meta.deliveryConfirmation?.confirmedAt) {
+        items.push({
+          id: `cfm-${order.id}`,
+          kind: "order",
+          dateKey: meta.deliveryConfirmation.confirmedAt.slice(0, 10),
+          timeLabel: new Date(meta.deliveryConfirmation.confirmedAt).toLocaleTimeString("pt-MZ", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          title: `Entregue · ${companyName}`,
+          subtitle: `Recebido por ${meta.deliveryConfirmation.receivedBy} · ${deliveryConditionLabel(meta.deliveryConfirmation.condition)}${meta.deliveryConfirmation.notes ? ` — ${meta.deliveryConfirmation.notes}` : ""}`,
+          badge: deliveryConditionLabel(meta.deliveryConfirmation.condition),
+          tone: meta.deliveryConfirmation.condition === "completa" ? "emerald" : "amber",
+          targetId: order.id,
         });
       }
     }
@@ -276,6 +303,8 @@ export function OperationsCalendar({
     orders,
     visits,
     isAdmin,
+    effectiveRole,
+    canViewFinancials,
     currentUserId,
     companyFilter,
     sellerFilter,

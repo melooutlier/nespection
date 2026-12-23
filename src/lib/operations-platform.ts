@@ -4,7 +4,156 @@ export type OperationalRole =
   | "admin"
   | "vendedor"
   | "armazem_responsavel"
-  | "armazem_pessoal";
+  | "armazem_pessoal"
+  | "entrega";
+
+export type AppPermission =
+  | "users.manage"
+  | "orders.create"
+  | "orders.submit"
+  | "orders.confirm"
+  | "orders.reject"
+  | "orders.dispatch_warehouse"
+  | "orders.view_all"
+  | "orders.view_own"
+  | "orders.view_warehouse"
+  | "orders.receive_warehouse"
+  | "orders.prepare_warehouse"
+  | "orders.ready_warehouse"
+  | "orders.dispatch_delivery"
+  | "orders.view_delivery"
+  | "orders.confirm_delivery"
+  | "visits.record"
+  | "companies.manage_all"
+  | "companies.view_own"
+  | "calendar.view"
+  | "reports.view_all"
+  | "financials.view"
+  | "stock.manage"
+  | "operations.view_all";
+
+export const ROLE_PERMISSIONS: Readonly<Record<OperationalRole, readonly AppPermission[]>> = {
+  admin: [
+    "users.manage",
+    "orders.create",
+    "orders.submit",
+    "orders.confirm",
+    "orders.reject",
+    "orders.dispatch_warehouse",
+    "orders.view_all",
+    "orders.receive_warehouse",
+    "orders.prepare_warehouse",
+    "orders.ready_warehouse",
+    "orders.dispatch_delivery",
+    "orders.confirm_delivery",
+    "visits.record",
+    "companies.manage_all",
+    "calendar.view",
+    "reports.view_all",
+    "financials.view",
+    "stock.manage",
+    "operations.view_all",
+  ],
+  vendedor: [
+    "orders.create",
+    "orders.submit",
+    "orders.view_own",
+    "visits.record",
+    "companies.view_own",
+    "calendar.view",
+    "financials.view",
+  ],
+  armazem_responsavel: [
+    "orders.view_warehouse",
+    "orders.receive_warehouse",
+    "orders.prepare_warehouse",
+    "orders.ready_warehouse",
+    "orders.dispatch_delivery",
+    "stock.manage",
+    "calendar.view",
+  ],
+  armazem_pessoal: [
+    "orders.view_warehouse",
+    "orders.prepare_warehouse",
+    "orders.ready_warehouse",
+    "calendar.view",
+  ],
+  entrega: ["orders.view_delivery", "orders.confirm_delivery", "calendar.view"],
+};
+
+export const ROLE_RESPONSIBILITIES: readonly {
+  role: OperationalRole;
+  title: string;
+  items: readonly string[];
+}[] = [
+  {
+    role: "admin",
+    title: "Administrador",
+    items: [
+      "Gestão de utilizadores e permissões",
+      "Confirmação, faturação e acompanhamento das encomendas",
+      "Gestão de todos os estados e envio ao armazém",
+      "Acesso aos relatórios, logs, stock e indicadores gerais",
+    ],
+  },
+  {
+    role: "vendedor",
+    title: "Vendedor",
+    items: [
+      "Criação e submissão de encomendas",
+      "Registo de visitas comerciais",
+      "Consulta e gestão das empresas sob sua responsabilidade",
+      "Acompanhamento das suas encomendas, calendário e histórico",
+    ],
+  },
+  {
+    role: "armazem_responsavel",
+    title: "Armazenista (Responsável)",
+    items: [
+      "Consulta das encomendas enviadas ao armazém",
+      "Confirmação da receção (05) e expedição (08)",
+      "Gestão da preparação e stock do armazém",
+      "Confirmação de encomendas prontas para entrega (07)",
+    ],
+  },
+  {
+    role: "armazem_pessoal",
+    title: "Armazenista (Operador)",
+    items: [
+      "Consulta das encomendas em preparação no armazém",
+      "Execução da separação e conferência (06–07)",
+      "Registo de ocorrências/exceções operacionais",
+    ],
+  },
+  {
+    role: "entrega",
+    title: "Equipa de Entrega",
+    items: [
+      "Consulta apenas das encomendas atribuídas em rota (08–09)",
+      "Confirmação obrigatória da entrega ao cliente (09)",
+      "Consulta do calendário das suas entregas",
+    ],
+  },
+];
+
+export function isValidNonAdminOperationalRole(
+  value: unknown,
+): value is Exclude<OperationalRole, "admin"> {
+  return (
+    value === "vendedor" ||
+    value === "armazem_responsavel" ||
+    value === "armazem_pessoal" ||
+    value === "entrega"
+  );
+}
+
+export function getPermissionsForRole(role: OperationalRole): readonly AppPermission[] {
+  return ROLE_PERMISSIONS[role];
+}
+
+export function hasPermission(role: OperationalRole, permission: AppPermission): boolean {
+  return ROLE_PERMISSIONS[role].includes(permission);
+}
 
 export type OrderStageId =
   | "iniciado"
@@ -16,6 +165,15 @@ export type OrderStageId =
   | "pronto_entrega"
   | "saiu_entrega"
   | "concluido";
+
+export type OrderExceptionType =
+  | "rejeicao"
+  | "rutura_stock"
+  | "entrega_parcial"
+  | "devolucao"
+  | "atraso";
+
+export type DeliveryCondition = "completa" | "parcial" | "devolucao" | "atraso";
 
 export interface OrderStageDef {
   id: OrderStageId;
@@ -39,7 +197,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "pendente_primavera",
     step: 2,
     label: "Pendente de registo no Primavera",
-    description: "Finalização da encomenda pelo vendedor",
+    description: "Vendedor exporta e lança no Primavera",
     allowedRoles: ["vendedor", "admin"],
     dbStatus: "submitted",
   },
@@ -47,7 +205,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "pendente_aprovacao",
     step: 3,
     label: "Pendente de aprovação da direção",
-    description: "Registo da encomenda no Primavera",
+    description: "Revisão pela direção (aprovar ou devolver)",
     allowedRoles: ["vendedor", "admin"],
     dbStatus: "submitted",
   },
@@ -55,7 +213,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "faturado",
     step: 4,
     label: "Faturado",
-    description: "Aprovação e faturação pelo administrador",
+    description: "Admin valida FT/GR e envia ao armazém",
     allowedRoles: ["admin"],
     dbStatus: "submitted",
   },
@@ -63,15 +221,15 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "recebido_armazem",
     step: 5,
     label: "Recebido",
-    description: "Receção pelo armazém",
-    allowedRoles: ["armazem_responsavel", "armazem_pessoal", "admin"],
+    description: "Responsável de Armazém confirma receção",
+    allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "submitted",
   },
   {
     id: "em_preparacao",
     step: 6,
     label: "Em preparação",
-    description: "Preparação dos produtos",
+    description: "Separação dos produtos no armazém",
     allowedRoles: ["armazem_responsavel", "armazem_pessoal", "admin"],
     dbStatus: "submitted",
   },
@@ -79,7 +237,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "pronto_entrega",
     step: 7,
     label: "Pronto para entrega",
-    description: "Finalização da preparação",
+    description: "Conferência final concluída",
     allowedRoles: ["armazem_responsavel", "armazem_pessoal", "admin"],
     dbStatus: "submitted",
   },
@@ -87,7 +245,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "saiu_entrega",
     step: 8,
     label: "Saiu para entrega",
-    description: "Expedição da encomenda",
+    description: "Expedição para a Equipa de Entrega",
     allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "submitted",
   },
@@ -95,8 +253,8 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     id: "concluido",
     step: 9,
     label: "Concluído",
-    description: "Confirmação da entrega ao cliente",
-    allowedRoles: ["admin", "armazem_responsavel", "vendedor"],
+    description: "Entrega confirmada ao cliente",
+    allowedRoles: ["entrega", "admin"],
     dbStatus: "completed",
   },
 ];
@@ -108,12 +266,47 @@ export interface OrderTimelineEvent {
   actorName: string;
   actorRole: OperationalRole;
   note?: string | undefined;
+  actionType?:
+    | "transicao"
+    | "rejeicao"
+    | "envio_armazem"
+    | "excecao"
+    | "entrega"
+    | undefined;
+}
+
+export interface OrderExceptionRecord {
+  id: string;
+  type: OrderExceptionType;
+  at: string;
+  actorName: string;
+  actorRole: OperationalRole;
+  reason: string;
+  stage: OrderStageId;
+}
+
+export interface DeliveryConfirmation {
+  receivedBy: string;
+  confirmedAt: string;
+  condition: DeliveryCondition;
+  notes?: string | undefined;
+  actorName: string;
+  actorRole: OperationalRole;
 }
 
 export interface OrderMeta {
   stage?: OrderStageId | undefined;
   invoiceNumber?: string | undefined;
   expectedDeliveryDate?: string | undefined;
+  sentToWarehouseAt?: string | undefined;
+  sentToWarehouseBy?: string | undefined;
+  assignedWarehouseUserId?: string | undefined;
+  assignedWarehouseUserName?: string | undefined;
+  assignedDeliveryUserId?: string | undefined;
+  assignedDeliveryUserName?: string | undefined;
+  lastRejectionReason?: string | undefined;
+  deliveryConfirmation?: DeliveryConfirmation | undefined;
+  exceptions?: OrderExceptionRecord[] | undefined;
   timeline?: OrderTimelineEvent[] | undefined;
 }
 
@@ -174,6 +367,122 @@ export function canRoleAdvanceToStage(
   return def.allowedRoles.includes(role);
 }
 
+export function canRoleRejectOrder(
+  role: OperationalRole,
+  currentStage: OrderStageId,
+): boolean {
+  return role === "admin" && currentStage === "pendente_aprovacao";
+}
+
+export function canRoleSendToWarehouse(
+  role: OperationalRole,
+  currentStage: OrderStageId,
+  meta: OrderMeta,
+): boolean {
+  return role === "admin" && currentStage === "faturado" && !meta.sentToWarehouseAt;
+}
+
+export function canRoleEditOrderContent(
+  role: OperationalRole,
+  currentStage: OrderStageId,
+): boolean {
+  if (role === "admin") return true;
+  if (role === "vendedor") {
+    return currentStage === "iniciado" || currentStage === "pendente_primavera";
+  }
+  return false;
+}
+
+export function canRoleViewFinancials(role: OperationalRole): boolean {
+  return role === "admin" || role === "vendedor";
+}
+
+export function canRoleIssueInvoice(
+  role: OperationalRole,
+  currentStage: OrderStageId,
+): boolean {
+  if (role === "admin") return true;
+  if (role === "vendedor") {
+    return getStageDef(currentStage).step >= 4;
+  }
+  return false;
+}
+
+export function canAdvanceFromInvoicedToReceived(meta: OrderMeta): boolean {
+  return Boolean(meta.sentToWarehouseAt);
+}
+
+export function isDuplicateInvoiceNumber(
+  candidate: string,
+  currentOrderId: string,
+  allOrders: readonly { id: string; notes: string | null }[],
+): boolean {
+  const normalized = candidate.trim().replace(/\s+/g, " ").toUpperCase();
+  if (!normalized) return false;
+  return allOrders.some((order) => {
+    if (order.id === currentOrderId) return false;
+    const { meta } = parseOrderMetaNote(order.notes);
+    if (!meta.invoiceNumber) return false;
+    return meta.invoiceNumber.trim().replace(/\s+/g, " ").toUpperCase() === normalized;
+  });
+}
+
+export function validateDeliveryConfirmation(input: {
+  receivedBy: string;
+  confirmedAt: string;
+  condition: DeliveryCondition;
+  notes?: string | undefined;
+}): { ok: true } | { ok: false; error: string } {
+  if (!input.receivedBy.trim()) {
+    return { ok: false, error: "Indique o nome de quem recebeu a encomenda." };
+  }
+  if (!input.confirmedAt.trim() || Number.isNaN(new Date(input.confirmedAt).getTime())) {
+    return { ok: false, error: "Indique uma data e hora válidas de confirmação." };
+  }
+  if (input.condition !== "completa" && !(input.notes ?? "").trim()) {
+    return {
+      ok: false,
+      error: "As observações são obrigatórias para atraso, devolução ou entrega parcial.",
+    };
+  }
+  return { ok: true };
+}
+
+export function canUserViewOrderByRole(params: {
+  role: OperationalRole;
+  userId: string;
+  order: { created_by: string; status: string; notes: string | null };
+}): boolean {
+  const { role, userId, order } = params;
+  if (role === "admin") return true;
+  if (role === "vendedor") return order.created_by === userId;
+
+  const stage = resolveOrderStage(order.status, order.notes);
+  const { meta } = parseOrderMetaNote(order.notes);
+
+  if (role === "armazem_responsavel" || role === "armazem_pessoal") {
+    if (["recebido_armazem", "em_preparacao", "pronto_entrega", "saiu_entrega", "concluido"].includes(stage)) {
+      return true;
+    }
+    // Only show faturado orders that the Admin explicitly dispatched to the warehouse
+    if (stage === "faturado" && meta.sentToWarehouseAt) {
+      return true;
+    }
+    return false;
+  }
+
+  if (role === "entrega") {
+    if (stage !== "saiu_entrega" && stage !== "concluido") return false;
+    // If assigned to a specific driver, restrict to that driver; otherwise visible to delivery team
+    if (meta.assignedDeliveryUserId && meta.assignedDeliveryUserId !== userId) {
+      return false;
+    }
+    return true;
+  }
+
+  return order.created_by === userId;
+}
+
 export function getNextStage(currentStage: OrderStageId): OrderStageDef | null {
   const idx = ORDER_STAGES.findIndex((s) => s.id === currentStage);
   if (idx < 0 || idx >= ORDER_STAGES.length - 1) return null;
@@ -199,6 +508,34 @@ export function formatDurationBetween(startIso: string, endIso: string): string 
   return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
 }
 
+export function exceptionTypeLabel(type: OrderExceptionType): string {
+  switch (type) {
+    case "rejeicao":
+      return "Devolvida / Rejeitada";
+    case "rutura_stock":
+      return "Rutura pós-faturação";
+    case "entrega_parcial":
+      return "Entrega parcial";
+    case "devolucao":
+      return "Devolução";
+    case "atraso":
+      return "Atraso";
+  }
+}
+
+export function deliveryConditionLabel(condition: DeliveryCondition): string {
+  switch (condition) {
+    case "completa":
+      return "Entrega completa";
+    case "parcial":
+      return "Entrega parcial";
+    case "devolucao":
+      return "Devolução";
+    case "atraso":
+      return "Com atraso";
+  }
+}
+
 // ---------- Operational Roles ----------
 
 export function operationalRoleLabel(role: OperationalRole): string {
@@ -208,14 +545,24 @@ export function operationalRoleLabel(role: OperationalRole): string {
     case "vendedor":
       return "Vendedor";
     case "armazem_responsavel":
-      return "Responsável do Armazém";
+      return "Armazenista (Responsável)";
     case "armazem_pessoal":
       return "Pessoal do Armazém";
+    case "entrega":
+      return "Equipa de Entrega";
   }
 }
 
 export function isWarehouseRole(role: OperationalRole): boolean {
   return role === "armazem_responsavel" || role === "armazem_pessoal";
+}
+
+export function isDeliveryRole(role: OperationalRole): boolean {
+  return role === "entrega";
+}
+
+export function isOperationsRole(role: OperationalRole): boolean {
+  return isWarehouseRole(role) || isDeliveryRole(role);
 }
 
 const ROLE_STORAGE_KEY = "nspection_user_operational_roles_v1";
@@ -252,7 +599,8 @@ export function getEffectiveOperationalRole(
   if (
     stored === "vendedor" ||
     stored === "armazem_responsavel" ||
-    stored === "armazem_pessoal"
+    stored === "armazem_pessoal" ||
+    stored === "entrega"
   ) {
     return stored;
   }
@@ -374,7 +722,14 @@ export function getStockVisibility(
 
 // ---------- Audit Logs ----------
 
-export type AuditLogCategory = "encomenda" | "armazem" | "stock" | "visita" | "utilizador" | "fatura";
+export type AuditLogCategory =
+  | "encomenda"
+  | "armazem"
+  | "entrega"
+  | "stock"
+  | "visita"
+  | "utilizador"
+  | "fatura";
 
 export interface AuditLogEntry {
   id: string;
@@ -452,8 +807,21 @@ export function isDateInPeriod(dateIso: string, period: CompanyPeriodFilter): bo
 
 export function computeCompanyMetrics(params: {
   companyId: string;
-  orders: readonly { id: string; company_id: string; status: string; route_visit_id: string | null; created_at: string }[];
-  visits: readonly { id: string; company_id: string; status: string; notes: string | null; completed_at: string | null; created_at: string }[];
+  orders: readonly {
+    id: string;
+    company_id: string;
+    status: string;
+    route_visit_id: string | null;
+    created_at: string;
+  }[];
+  visits: readonly {
+    id: string;
+    company_id: string;
+    status: string;
+    notes: string | null;
+    completed_at: string | null;
+    created_at: string;
+  }[];
   period: CompanyPeriodFilter;
 }): CompanyMetricsSummary {
   const companyOrders = params.orders.filter(

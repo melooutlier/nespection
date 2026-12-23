@@ -36,7 +36,9 @@ import {
   UserRound,
   Users,
   Pencil,
+  ShieldCheck,
   Trash2,
+  Truck,
   Warehouse,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -57,6 +59,17 @@ import { completeOrderFn, submitOrderFn } from "@/lib/order-finalize.functions";
 import { manageZoneFn } from "@/lib/zones.functions";
 import { deleteCompanyFn } from "@/lib/companies.functions";
 import { createRouteFn, rescheduleVisitFn, saveRouteStopsOrderFn } from "@/lib/routes.functions";
+import {
+  advanceOrderStageFn,
+  confirmOrderDeliveryFn,
+  getMyPermissionsFn,
+  listOperationalRolesFn,
+  recordOrderExceptionFn,
+  rejectOrderFn,
+  sendOrderToWarehouseFn,
+  setUserOperationalRoleFn,
+  updateExpectedDeliveryFn,
+} from "@/lib/rbac.functions";
 import {
   RouteStopOrderEditor,
   RouteStopOrderList,
@@ -84,12 +97,23 @@ import { OrderWorkflowTimeline } from "@/components/order-workflow-timeline";
 import { CompanyHistoryModal } from "@/components/company-history-modal";
 import { WarehouseStockLogsPanel } from "@/components/warehouse-stock-logs-panel";
 import {
+  ROLE_RESPONSIBILITIES,
+  canAdvanceFromInvoicedToReceived,
+  canRoleAdvanceToStage,
+  canRoleIssueInvoice,
+  canRoleViewFinancials,
+  canUserViewOrderByRole,
   createAuditLogEntry,
+  deliveryConditionLabel,
   encodeOrderMetaNote,
+  exceptionTypeLabel,
   formatInvoiceNumber,
   getEffectiveOperationalRole,
   getStageDef,
   getStockVisibility,
+  isDeliveryRole,
+  isDuplicateInvoiceNumber,
+  isOperationsRole,
   isWarehouseRole,
   loadAuditLogs,
   loadOperationalRoleMap,
@@ -100,9 +124,12 @@ import {
   saveAuditLogs,
   saveOperationalRoleMap,
   saveStockMap,
+  validateDeliveryConfirmation,
   type AuditLogCategory,
   type AuditLogEntry,
+  type DeliveryCondition,
   type OperationalRole,
+  type OrderExceptionType,
   type OrderMeta,
   type OrderStageId,
   type StockRecord,
@@ -178,6 +205,15 @@ function Workspace() {
   const createRouteServer = useServerFn(createRouteFn);
   const saveRouteStopsOrderServer = useServerFn(saveRouteStopsOrderFn);
   const rescheduleVisitServer = useServerFn(rescheduleVisitFn);
+  const getMyPermissionsServer = useServerFn(getMyPermissionsFn);
+  const listOperationalRolesServer = useServerFn(listOperationalRolesFn);
+  const setUserOperationalRoleServer = useServerFn(setUserOperationalRoleFn);
+  const advanceOrderStageServer = useServerFn(advanceOrderStageFn);
+  const rejectOrderServer = useServerFn(rejectOrderFn);
+  const sendOrderToWarehouseServer = useServerFn(sendOrderToWarehouseFn);
+  const confirmOrderDeliveryServer = useServerFn(confirmOrderDeliveryFn);
+  const recordOrderExceptionServer = useServerFn(recordOrderExceptionFn);
+  const updateExpectedDeliveryServer = useServerFn(updateExpectedDeliveryFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
   const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
@@ -494,6 +530,7 @@ function Workspace() {
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newUserAdmin, setNewUserAdmin] = useState(false);
+  const [newUserOperationalRole, setNewUserOperationalRole] = useState<OperationalRole>("vendedor");
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
   const [showUserForm, setShowUserForm] = useState(false);
   const [confirmation, setConfirmation] = useState<{
@@ -1996,6 +2033,9 @@ function Workspace() {
     event.preventDefault();
     setBusy(true);
     try {
+      const targetIsAdmin = editingUser ? editingUser.isAdmin : newUserAdmin;
+      const chosenRole: OperationalRole =
+        newUserOperationalRole === "admin" ? "vendedor" : newUserOperationalRole;
       const payload = editingUser
         ? {
             action: "update",
@@ -2003,14 +2043,42 @@ function Workspace() {
             username: editingUser.username,
             isAdmin: editingUser.isAdmin,
             active: editingUser.active,
+            ...(targetIsAdmin ? {} : { operationalRole: chosenRole }),
           }
-        : { action: "create", username: newUsername, password: newPassword, isAdmin: newUserAdmin };
-      const { error } = await supabase.functions.invoke("manage-users", { body: payload });
+        : {
+            action: "create",
+            username: newUsername,
+            password: newPassword,
+            isAdmin: newUserAdmin,
+            ...(targetIsAdmin ? {} : { operationalRole: chosenRole }),
+          };
+      const { data: manageResult, error } = await supabase.functions.invoke("manage-users", {
+        body: payload,
+      });
       if (error) throw error;
+      const savedUserId =
+        (manageResult as { user?: { id?: string } } | null)?.user?.id ?? editingUser?.id;
+      if (savedUserId && !targetIsAdmin) {
+        const srvRole = await setUserOperationalRoleServer({
+          data: { targetUserId: savedUserId, operationalRole: chosenRole },
+        }).catch(() => ({ mode: "client" as const }));
+        setRoleMap((current) => {
+          const next = { ...current, [savedUserId]: chosenRole };
+          saveOperationalRoleMap(next);
+          return next;
+        });
+        appendLog(
+          "utilizador",
+          editingUser ? "Conta e perfil actualizados" : "Conta criada com perfil operacional",
+          editingUser ? editingUser.username : newUsername,
+          `${operationalRoleLabel(chosenRole)}${srvRole.mode === "server" ? " (validado no servidor)" : ""}`,
+        );
+      }
       setEditingUser(null);
       setNewUsername("");
       setNewPassword("");
       setNewUserAdmin(false);
+      setNewUserOperationalRole("vendedor");
       await loadData();
       toast.success(editingUser ? "Conta actualizada." : "Conta criada.");
     } catch (error) {
@@ -2026,8 +2094,38 @@ function Workspace() {
     setAuditLogs(loadAuditLogs());
   }, []);
 
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const mine = await getMyPermissionsServer();
+        if (!cancelled && mine.mode === "server") {
+          setRoleMap((current) => {
+            const next = { ...current, [userId]: mine.identity.operationalRole };
+            saveOperationalRoleMap(next);
+            return next;
+          });
+        }
+        if (isAdmin) {
+          const allRoles = await listOperationalRolesServer();
+          if (!cancelled && allRoles.mode === "server") {
+            setRoleMap(allRoles.roleMap);
+            saveOperationalRoleMap(allRoles.roleMap);
+          }
+        }
+      } catch {
+        // Fallback smoothly to cached role map when backend metadata sync is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, isAdmin, getMyPermissionsServer, listOperationalRolesServer]);
+
   const currentOperationalRole = getEffectiveOperationalRole(userId, isAdmin, roleMap);
   const canViewExactStock = isAdmin || isWarehouseRole(currentOperationalRole);
+  const canViewFinancials = canRoleViewFinancials(currentOperationalRole);
 
   const appendLog = useCallback(
     (category: AuditLogCategory, action: string, target?: string, details?: string) => {
@@ -2092,52 +2190,114 @@ function Workspace() {
     order: Order,
     nextStage: OrderStageId,
     note: string,
-    expectedDeliveryDate?: string,
+    options?: {
+      expectedDeliveryDate?: string | undefined;
+      invoiceNumber?: string | undefined;
+      assignedDeliveryUserId?: string | undefined;
+      assignedDeliveryUserName?: string | undefined;
+    },
   ) {
     setBusy(true);
     try {
       const nowIso = new Date().toISOString();
       const { meta, visibleNote } = parseOrderMetaNote(order.notes);
       const nextDef = getStageDef(nextStage);
-      const invoiceNumber =
-        meta.invoiceNumber ??
-        (nextStage === "faturado"
-          ? formatInvoiceNumber(getGlobalOrderSequence(order), order.created_at)
-          : undefined);
-      const nextMeta: OrderMeta = {
-        ...meta,
-        stage: nextStage,
-        ...(invoiceNumber ? { invoiceNumber } : {}),
-        ...(expectedDeliveryDate ? { expectedDeliveryDate } : {}),
-        timeline: [
-          ...(meta.timeline ?? []),
-          {
-            id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            stage: nextStage,
-            at: nowIso,
-            actorName: username || "Utilizador",
-            actorRole: currentOperationalRole,
-            ...(note.trim() ? { note: note.trim() } : {}),
-          },
-        ],
-      };
-      const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
-      const { error } = await supabase
-        .from("orders")
-        .update({
+
+      if (!canRoleAdvanceToStage(currentOperationalRole, nextStage)) {
+        throw new Error("O seu perfil não tem permissão para executar esta etapa.");
+      }
+      if (nextStage === "recebido_armazem" && !canAdvanceFromInvoicedToReceived(meta)) {
+        throw new Error(
+          "A encomenda precisa primeiro de ser enviada explicitamente para o Armazém pelo Administrador.",
+        );
+      }
+
+      const serverResult = await advanceOrderStageServer({
+        data: {
+          orderId: order.id,
+          nextStage,
+          ...(note.trim() ? { note: note.trim() } : {}),
+          ...(options?.expectedDeliveryDate
+            ? { expectedDeliveryDate: options.expectedDeliveryDate }
+            : {}),
+          ...(options?.invoiceNumber ? { invoiceNumber: options.invoiceNumber } : {}),
+          ...(options?.assignedDeliveryUserId
+            ? { assignedDeliveryUserId: options.assignedDeliveryUserId }
+            : {}),
+          ...(options?.assignedDeliveryUserName
+            ? { assignedDeliveryUserName: options.assignedDeliveryUserName }
+            : {}),
+        },
+      });
+
+      let updatedOrderRow: Order;
+      let invoiceNumber = meta.invoiceNumber;
+
+      if (serverResult.mode === "server") {
+        updatedOrderRow = serverResult.order;
+        invoiceNumber = serverResult.invoiceNumber ?? meta.invoiceNumber;
+      } else {
+        if (nextStage === "faturado") {
+          const candidateRef = (
+            options?.invoiceNumber ??
+            meta.invoiceNumber ??
+            formatInvoiceNumber(getGlobalOrderSequence(order), order.created_at)
+          ).trim();
+          if (!candidateRef) {
+            throw new Error("Indique a referência do documento FT/GR para faturar.");
+          }
+          if (isDuplicateInvoiceNumber(candidateRef, order.id, orders)) {
+            throw new Error(`Já existe outra encomenda faturada com a referência ${candidateRef}.`);
+          }
+          invoiceNumber = candidateRef;
+        }
+
+        const nextMeta: OrderMeta = {
+          ...meta,
+          stage: nextStage,
+          ...(invoiceNumber ? { invoiceNumber } : {}),
+          ...(options?.expectedDeliveryDate
+            ? { expectedDeliveryDate: options.expectedDeliveryDate }
+            : {}),
+          ...(options?.assignedDeliveryUserId
+            ? {
+                assignedDeliveryUserId: options.assignedDeliveryUserId,
+                assignedDeliveryUserName: options.assignedDeliveryUserName,
+              }
+            : {}),
+          timeline: [
+            ...(meta.timeline ?? []),
+            {
+              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              stage: nextStage,
+              at: nowIso,
+              actorName: username || "Utilizador",
+              actorRole: currentOperationalRole,
+              actionType: "transicao",
+              ...(note.trim() ? { note: note.trim() } : {}),
+            },
+          ],
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({
+            notes: encodedNotes,
+            status: nextDef.dbStatus,
+            updated_at: nowIso,
+          })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedOrderRow = {
+          ...order,
           notes: encodedNotes,
           status: nextDef.dbStatus,
           updated_at: nowIso,
-        })
-        .eq("id", order.id);
-      if (error) throw error;
+        };
+      }
 
       setOrders((current) =>
-        current.map((entry) =>
-          entry.id === order.id
-            ? { ...entry, notes: encodedNotes, status: nextDef.dbStatus, updated_at: nowIso }
-            : entry,
-        ),
+        current.map((entry) => (entry.id === order.id ? updatedOrderRow : entry)),
       );
 
       // Decrement stock automatically upon admin approval / invoicing
@@ -2172,7 +2332,13 @@ function Workspace() {
       }
 
       appendLog(
-        nextStage === "faturado" ? "fatura" : nextDef.step >= 5 && nextDef.step <= 8 ? "armazem" : "encomenda",
+        nextStage === "faturado"
+          ? "fatura"
+          : nextDef.step >= 5 && nextDef.step <= 8
+            ? "armazem"
+            : nextDef.step === 9
+              ? "entrega"
+              : "encomenda",
         `Estado: ${nextDef.label}`,
         getGlobalOrderDisplayId(order),
         note.trim() || nextDef.description,
@@ -2187,25 +2353,335 @@ function Workspace() {
     }
   }
 
+  async function handleRejectOrder(order: Order, reason: string) {
+    setBusy(true);
+    try {
+      if (!isAdmin) throw new Error("Apenas o Administrador pode devolver/rejeitar encomendas.");
+      const cleanReason = reason.trim();
+      if (!cleanReason) throw new Error("Indique o motivo da devolução.");
+      const serverResult = await rejectOrderServer({
+        data: { orderId: order.id, reason: cleanReason },
+      });
+      let updatedRow: Order;
+      if (serverResult.mode === "server") {
+        updatedRow = serverResult.order;
+      } else {
+        const nowIso = new Date().toISOString();
+        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const nextMeta: OrderMeta = {
+          ...meta,
+          stage: "pendente_primavera",
+          lastRejectionReason: cleanReason,
+          exceptions: [
+            ...(meta.exceptions ?? []),
+            {
+              id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type: "rejeicao",
+              at: nowIso,
+              actorName: username || "Administrador",
+              actorRole: currentOperationalRole,
+              reason: cleanReason,
+              stage: "pendente_aprovacao",
+            },
+          ],
+          timeline: [
+            ...(meta.timeline ?? []),
+            {
+              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              stage: "pendente_primavera",
+              at: nowIso,
+              actorName: username || "Administrador",
+              actorRole: currentOperationalRole,
+              actionType: "rejeicao",
+              note: `Devolvida pela direção: ${cleanReason}`,
+            },
+          ],
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({ notes: encodedNotes, status: "submitted", updated_at: nowIso })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+      }
+      setOrders((current) =>
+        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+      );
+      appendLog("encomenda", "Encomenda devolvida ao Primavera", getGlobalOrderDisplayId(order), cleanReason);
+      toast.success("Encomenda devolvida ao vendedor com o motivo registado.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível devolver a encomenda.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendOrderToWarehouse(
+    order: Order,
+    assignedWarehouseUserId?: string,
+    assignedWarehouseUserName?: string,
+    note?: string,
+  ) {
+    setBusy(true);
+    try {
+      if (!isAdmin) throw new Error("Apenas o Administrador pode enviar encomendas ao armazém.");
+      const serverResult = await sendOrderToWarehouseServer({
+        data: {
+          orderId: order.id,
+          ...(assignedWarehouseUserId ? { assignedWarehouseUserId } : {}),
+          ...(assignedWarehouseUserName ? { assignedWarehouseUserName } : {}),
+          ...(note ? { note } : {}),
+        },
+      });
+      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+      let updatedRow: Order;
+      if (serverResult.mode === "server") {
+        updatedRow = serverResult.order;
+      } else {
+        const nowIso = new Date().toISOString();
+        const nextMeta: OrderMeta = {
+          ...meta,
+          stage: "faturado",
+          sentToWarehouseAt: nowIso,
+          sentToWarehouseBy: username || "Administrador",
+          ...(assignedWarehouseUserId
+            ? { assignedWarehouseUserId, assignedWarehouseUserName }
+            : {}),
+          timeline: [
+            ...(meta.timeline ?? []),
+            {
+              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              stage: "faturado",
+              at: nowIso,
+              actorName: username || "Administrador",
+              actorRole: currentOperationalRole,
+              actionType: "envio_armazem",
+              note: [
+                "Envio explícito para o armazém confirmado",
+                assignedWarehouseUserName ? `Resp.: ${assignedWarehouseUserName}` : null,
+                note || null,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            },
+          ],
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({ notes: encodedNotes, updated_at: nowIso })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+      }
+      setOrders((current) =>
+        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+      );
+      appendLog(
+        "armazem",
+        "Encomenda enviada ao Armazém",
+        meta.invoiceNumber ?? getGlobalOrderDisplayId(order),
+        assignedWarehouseUserName ? `Atribuída a ${assignedWarehouseUserName}` : "Disponível para receção",
+      );
+      toast.success("Encomenda enviada para o armazém com sucesso.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível enviar para o armazém.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmOrderDelivery(
+    order: Order,
+    payload: {
+      receivedBy: string;
+      confirmedAt: string;
+      condition: DeliveryCondition;
+      notes: string;
+    },
+  ) {
+    setBusy(true);
+    try {
+      const check = validateDeliveryConfirmation(payload);
+      if (!check.ok) throw new Error(check.error);
+      if (!canRoleAdvanceToStage(currentOperationalRole, "concluido")) {
+        throw new Error("O seu perfil não pode confirmar entregas.");
+      }
+      const serverResult = await confirmOrderDeliveryServer({
+        data: {
+          orderId: order.id,
+          receivedBy: payload.receivedBy,
+          confirmedAt: payload.confirmedAt,
+          condition: payload.condition,
+          ...(payload.notes ? { notes: payload.notes } : {}),
+        },
+      });
+      let updatedRow: Order;
+      if (serverResult.mode === "server") {
+        updatedRow = serverResult.order;
+      } else {
+        const nowIso = new Date().toISOString();
+        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const nextExceptions = [...(meta.exceptions ?? [])];
+        if (payload.condition !== "completa") {
+          nextExceptions.push({
+            id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type:
+              payload.condition === "parcial"
+                ? "entrega_parcial"
+                : payload.condition === "devolucao"
+                  ? "devolucao"
+                  : "atraso",
+            at: nowIso,
+            actorName: username || "Equipa de Entrega",
+            actorRole: currentOperationalRole,
+            reason: payload.notes,
+            stage: "concluido",
+          });
+        }
+        const nextMeta: OrderMeta = {
+          ...meta,
+          stage: "concluido",
+          deliveryConfirmation: {
+            receivedBy: payload.receivedBy,
+            confirmedAt: payload.confirmedAt,
+            condition: payload.condition,
+            notes: payload.notes || undefined,
+            actorName: username || "Equipa de Entrega",
+            actorRole: currentOperationalRole,
+          },
+          exceptions: nextExceptions,
+          timeline: [
+            ...(meta.timeline ?? []),
+            {
+              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              stage: "concluido",
+              at: nowIso,
+              actorName: username || "Equipa de Entrega",
+              actorRole: currentOperationalRole,
+              actionType: "entrega",
+              note: `Recebido por ${payload.receivedBy} · ${deliveryConditionLabel(payload.condition)}${payload.notes ? ` — ${payload.notes}` : ""}`,
+            },
+          ],
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({ notes: encodedNotes, status: "completed", updated_at: nowIso })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedRow = { ...order, notes: encodedNotes, status: "completed", updated_at: nowIso };
+      }
+      setOrders((current) =>
+        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+      );
+      appendLog(
+        "entrega",
+        `Entrega confirmada (${deliveryConditionLabel(payload.condition)})`,
+        getGlobalOrderDisplayId(order),
+        `Recebido por ${payload.receivedBy}`,
+      );
+      toast.success("Entrega confirmada e encomenda concluída.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível confirmar a entrega.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecordOrderException(
+    order: Order,
+    type: OrderExceptionType,
+    reason: string,
+  ) {
+    setBusy(true);
+    try {
+      const cleanReason = reason.trim();
+      if (!cleanReason) throw new Error("Descreva o motivo da exceção.");
+      const serverResult = await recordOrderExceptionServer({
+        data: { orderId: order.id, type, reason: cleanReason },
+      });
+      let updatedRow: Order;
+      if (serverResult.mode === "server") {
+        updatedRow = serverResult.order;
+      } else {
+        const nowIso = new Date().toISOString();
+        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const currentStage = resolveOrderStage(order.status, order.notes);
+        const nextMeta: OrderMeta = {
+          ...meta,
+          exceptions: [
+            ...(meta.exceptions ?? []),
+            {
+              id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              type,
+              at: nowIso,
+              actorName: username || "Utilizador",
+              actorRole: currentOperationalRole,
+              reason: cleanReason,
+              stage: currentStage,
+            },
+          ],
+          timeline: [
+            ...(meta.timeline ?? []),
+            {
+              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              stage: currentStage,
+              at: nowIso,
+              actorName: username || "Utilizador",
+              actorRole: currentOperationalRole,
+              actionType: "excecao",
+              note: `${exceptionTypeLabel(type)}: ${cleanReason}`,
+            },
+          ],
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({ notes: encodedNotes, updated_at: nowIso })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+      }
+      setOrders((current) =>
+        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+      );
+      appendLog("encomenda", `Exceção: ${exceptionTypeLabel(type)}`, getGlobalOrderDisplayId(order), cleanReason);
+      toast.success("Exceção registada no histórico da encomenda.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível registar a exceção.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleUpdateExpectedDelivery(order: Order, date: string) {
     setBusy(true);
     try {
-      const nowIso = new Date().toISOString();
-      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
-      const nextMeta: OrderMeta = {
-        ...meta,
-        expectedDeliveryDate: date || undefined,
-      };
-      const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
-      const { error } = await supabase
-        .from("orders")
-        .update({ notes: encodedNotes, updated_at: nowIso })
-        .eq("id", order.id);
-      if (error) throw error;
+      const serverResult = await updateExpectedDeliveryServer({
+        data: { orderId: order.id, date },
+      });
+      let updatedRow: Order;
+      if (serverResult.mode === "server") {
+        updatedRow = serverResult.order;
+      } else {
+        const nowIso = new Date().toISOString();
+        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const nextMeta: OrderMeta = {
+          ...meta,
+          expectedDeliveryDate: date || undefined,
+        };
+        const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
+        const { error } = await supabase
+          .from("orders")
+          .update({ notes: encodedNotes, updated_at: nowIso })
+          .eq("id", order.id);
+        if (error) throw error;
+        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+      }
       setOrders((current) =>
-        current.map((entry) =>
-          entry.id === order.id ? { ...entry, notes: encodedNotes, updated_at: nowIso } : entry,
-        ),
+        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
       );
       appendLog(
         "encomenda",
@@ -2243,39 +2719,37 @@ function Workspace() {
     toast.success(`Stock de ${product?.name ?? "produto"} actualizado.`);
   }
 
-  function handleChangeUserOperationalRole(targetUser: AppUser, nextRole: OperationalRole) {
-    setRoleMap((current) => {
-      const next = { ...current, [targetUser.id]: nextRole };
-      saveOperationalRoleMap(next);
-      return next;
-    });
-    appendLog(
-      "utilizador",
-      "Perfil operacional alterado",
-      targetUser.username,
-      operationalRoleLabel(nextRole),
-    );
-    toast.success(`Perfil de ${targetUser.username}: ${operationalRoleLabel(nextRole)}.`);
+  async function handleChangeUserOperationalRole(targetUser: AppUser, nextRole: OperationalRole) {
+    if (nextRole === "admin") return;
+    setBusy(true);
+    try {
+      const serverResult = await setUserOperationalRoleServer({
+        data: { targetUserId: targetUser.id, operationalRole: nextRole },
+      });
+      setRoleMap((current) => {
+        const next = { ...current, [targetUser.id]: nextRole };
+        saveOperationalRoleMap(next);
+        return next;
+      });
+      appendLog(
+        "utilizador",
+        "Perfil operacional alterado",
+        targetUser.username,
+        `${operationalRoleLabel(nextRole)}${serverResult.mode === "server" ? " (validado no servidor)" : ""}`,
+      );
+      toast.success(`Perfil de ${targetUser.username}: ${operationalRoleLabel(nextRole)}.`);
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Não foi possível alterar o perfil do utilizador.",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const visibleOrders = orders.filter((order) => {
-    if (isAdmin) return true;
-    if (isWarehouseRole(currentOperationalRole)) {
-      const stage = resolveOrderStage(order.status, order.notes);
-      return (
-        order.created_by === userId ||
-        [
-          "faturado",
-          "recebido_armazem",
-          "em_preparacao",
-          "pronto_entrega",
-          "saiu_entrega",
-          "concluido",
-        ].includes(stage)
-      );
-    }
-    return order.created_by === userId;
-  });
+  const visibleOrders = orders.filter((order) =>
+    canUserViewOrderByRole({ role: currentOperationalRole, userId, order }),
+  );
   const reportOrders = filterOrders(visibleOrders, {
     company: historyFilter, date: historyDate, status: historyStatus,
   });
@@ -2292,16 +2766,27 @@ function Workspace() {
         { id: "history", label: "Relatórios de Encomendas", icon: BarChart3 },
         { id: "users", label: "Utilizadores", icon: UserRound },
       ]
-    : [
-        { id: "home", label: "Início", icon: Home },
-        { id: "orders", label: "Iniciar encomenda", icon: ClipboardList },
-        { id: "routes", label: "Rotas", icon: RouteIcon },
-        { id: "calendar", label: "Calendário", icon: CalendarDays },
-        ...(isWarehouseRole(currentOperationalRole)
-          ? [{ id: "operations" as Page, label: "Armazém", icon: Warehouse }]
-          : []),
-        { id: "history", label: "Relatórios", icon: BarChart3 },
-      ];
+    : isDeliveryRole(currentOperationalRole)
+      ? [
+          { id: "home", label: "Início", icon: Home },
+          { id: "operations", label: "Entregas", icon: Truck },
+          { id: "calendar", label: "Calendário", icon: CalendarDays },
+          { id: "history", label: "Relatórios", icon: BarChart3 },
+        ]
+      : isWarehouseRole(currentOperationalRole)
+        ? [
+            { id: "home", label: "Início", icon: Home },
+            { id: "operations", label: "Armazém", icon: Warehouse },
+            { id: "calendar", label: "Calendário", icon: CalendarDays },
+            { id: "history", label: "Relatórios", icon: BarChart3 },
+          ]
+        : [
+            { id: "home", label: "Início", icon: Home },
+            { id: "orders", label: "Iniciar encomenda", icon: ClipboardList },
+            { id: "routes", label: "Rotas", icon: RouteIcon },
+            { id: "calendar", label: "Calendário", icon: CalendarDays },
+            { id: "history", label: "Relatórios", icon: BarChart3 },
+          ];
 
   const signOut = () => void supabase.auth.signOut().then(() => window.location.assign("/auth"));
   const navigatePage = (target: Page) => {
@@ -2543,34 +3028,36 @@ function Workspace() {
                       </div>
                       <div
                         className={`grid w-full max-w-5xl grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 ${
-                          isWarehouseRole(currentOperationalRole)
-                            ? "lg:grid-cols-5"
+                          isOperationsRole(currentOperationalRole)
+                            ? "lg:grid-cols-3"
                             : "lg:grid-cols-4"
                         }`}
                       >
-                        {[
-                          {
-                            id: "orders" as Page,
-                            title: "Iniciar encomenda",
-                            subtitle: "Nova empresa ou pedido rápido",
-                            icon: ClipboardList,
-                            iconWrap: "bg-app-accent/15 text-success",
-                          },
-                          {
-                            id: "routes" as Page,
-                            title: "Rotas",
-                            subtitle: "Ver paragens e visitas do dia",
-                            icon: RouteIcon,
-                            iconWrap: "bg-app-blue/10 text-app-blue",
-                          },
-                          {
-                            id: "calendar" as Page,
-                            title: "Calendário",
-                            subtitle: "Encomendas, entregas e visitas",
-                            icon: CalendarDays,
-                            iconWrap: "bg-sky-50 text-sky-700",
-                          },
-                          ...(isWarehouseRole(currentOperationalRole)
+                        {(isDeliveryRole(currentOperationalRole)
+                          ? [
+                              {
+                                id: "operations" as Page,
+                                title: "Entregas",
+                                subtitle: "Encomendas em rota e confirmação",
+                                icon: Truck,
+                                iconWrap: "bg-sky-50 text-sky-700",
+                              },
+                              {
+                                id: "calendar" as Page,
+                                title: "Calendário",
+                                subtitle: "Entregas previstas e concluídas",
+                                icon: CalendarDays,
+                                iconWrap: "bg-app-blue/10 text-app-blue",
+                              },
+                              {
+                                id: "history" as Page,
+                                title: "Relatórios",
+                                subtitle: "Consultar histórico de entregas",
+                                icon: BarChart3,
+                                iconWrap: "bg-app-orange/15 text-warning-foreground",
+                              },
+                            ]
+                          : isWarehouseRole(currentOperationalRole)
                             ? [
                                 {
                                   id: "operations" as Page,
@@ -2579,16 +3066,52 @@ function Workspace() {
                                   icon: Warehouse,
                                   iconWrap: "bg-emerald-50 text-emerald-700",
                                 },
+                                {
+                                  id: "calendar" as Page,
+                                  title: "Calendário",
+                                  subtitle: "Encomendas e datas previstas",
+                                  icon: CalendarDays,
+                                  iconWrap: "bg-sky-50 text-sky-700",
+                                },
+                                {
+                                  id: "history" as Page,
+                                  title: "Relatórios",
+                                  subtitle: "Consultar encomendas do setor",
+                                  icon: BarChart3,
+                                  iconWrap: "bg-app-orange/15 text-warning-foreground",
+                                },
                               ]
-                            : []),
-                          {
-                            id: "history" as Page,
-                            title: "Relatórios",
-                            subtitle: "Consultar e exportar encomendas",
-                            icon: BarChart3,
-                            iconWrap: "bg-app-orange/15 text-warning-foreground",
-                          },
-                        ].map((card) => {
+                            : [
+                                {
+                                  id: "orders" as Page,
+                                  title: "Iniciar encomenda",
+                                  subtitle: "Nova empresa ou pedido rápido",
+                                  icon: ClipboardList,
+                                  iconWrap: "bg-app-accent/15 text-success",
+                                },
+                                {
+                                  id: "routes" as Page,
+                                  title: "Rotas",
+                                  subtitle: "Ver paragens e visitas do dia",
+                                  icon: RouteIcon,
+                                  iconWrap: "bg-app-blue/10 text-app-blue",
+                                },
+                                {
+                                  id: "calendar" as Page,
+                                  title: "Calendário",
+                                  subtitle: "Encomendas, entregas e visitas",
+                                  icon: CalendarDays,
+                                  iconWrap: "bg-sky-50 text-sky-700",
+                                },
+                                {
+                                  id: "history" as Page,
+                                  title: "Relatórios",
+                                  subtitle: "Consultar e exportar encomendas",
+                                  icon: BarChart3,
+                                  iconWrap: "bg-app-orange/15 text-warning-foreground",
+                                },
+                              ]
+                        ).map((card) => {
                           const CardIcon = card.icon;
                           return (
                             <button
@@ -5772,8 +6295,10 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="text-2xl font-bold">{t("Utilizadores")}</h2>
-                        <p className="text-sm text-app-muted">Gerencie os acessos à plataforma.</p>
+                        <h2 className="text-2xl font-bold">{t("Utilizadores e Permissões")}</h2>
+                        <p className="text-sm text-app-muted">
+                          Gerencie contas, perfis de acesso e responsabilidades — validadas na interface e no backend.
+                        </p>
                       </div>
                       <button
                         onClick={() => {
@@ -5781,12 +6306,31 @@ function Workspace() {
                           setNewUsername("");
                           setNewPassword("");
                           setNewUserAdmin(false);
+                          setNewUserOperationalRole("vendedor");
                           setShowUserForm(true);
                         }}
                         className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
                       >
                         + Criar utilizador
                       </button>
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                      {ROLE_RESPONSIBILITIES.map((roleDef) => (
+                        <div
+                          key={roleDef.role}
+                          className="app-card flex flex-col gap-2 p-4"
+                        >
+                          <div className="flex items-center gap-2">
+                            <ShieldCheck className="size-4 shrink-0 text-success" />
+                            <h3 className="text-xs font-bold text-app-text">{roleDef.title}</h3>
+                          </div>
+                          <ul className="space-y-1 text-[11px] leading-relaxed text-app-muted">
+                            {roleDef.items.map((item) => (
+                              <li key={item}>• {item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
                     </div>
                     <div className="app-card divide-y divide-app-border overflow-hidden">
                       {users.map((u) => (
@@ -5810,9 +6354,10 @@ function Workspace() {
                               <select
                                 aria-label={`Perfil operacional de ${u.username}`}
                                 className="app-select h-8 text-xs"
+                                disabled={busy}
                                 value={getEffectiveOperationalRole(u.id, false, roleMap)}
                                 onChange={(e) =>
-                                  handleChangeUserOperationalRole(
+                                  void handleChangeUserOperationalRole(
                                     u,
                                     e.target.value as OperationalRole,
                                   )
@@ -5820,14 +6365,18 @@ function Workspace() {
                               >
                                 <option value="vendedor">Vendedor</option>
                                 <option value="armazem_responsavel">
-                                  Responsável do Armazém
+                                  Armazenista (Responsável)
                                 </option>
                                 <option value="armazem_pessoal">Pessoal do Armazém</option>
+                                <option value="entrega">Equipa de Entrega</option>
                               </select>
                             )}
                             <button
                               onClick={() => {
                                 setEditingUser(u);
+                                setNewUserOperationalRole(
+                                  getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
+                                );
                                 setShowUserForm(true);
                               }}
                               className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
@@ -5937,6 +6486,32 @@ function Workspace() {
                               />
                               {t("Acesso administrativo")}
                             </label>
+                            {!(editingUser?.isAdmin ?? newUserAdmin) && (
+                              <label className="grid gap-1 text-sm">
+                                <span className="text-xs font-semibold text-app-muted">
+                                  Perfil operacional / setor
+                                </span>
+                                <select
+                                  aria-label="Perfil operacional da conta"
+                                  className="w-full rounded-lg border px-3 py-2.5 text-sm"
+                                  value={
+                                    newUserOperationalRole === "admin"
+                                      ? "vendedor"
+                                      : newUserOperationalRole
+                                  }
+                                  onChange={(e) =>
+                                    setNewUserOperationalRole(e.target.value as OperationalRole)
+                                  }
+                                >
+                                  <option value="vendedor">Vendedor</option>
+                                  <option value="armazem_responsavel">
+                                    Armazenista (Responsável)
+                                  </option>
+                                  <option value="armazem_pessoal">Pessoal do Armazém</option>
+                                  <option value="entrega">Equipa de Entrega</option>
+                                </select>
+                              </label>
+                            )}
                             {editingUser && (
                               <label className="flex items-center gap-2 text-sm">
                                 <input
@@ -6355,27 +6930,7 @@ function Workspace() {
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                              {!isAdmin && activeReportOrder.status === "submitted" && (
-                                <button
-                                  type="button"
-                                  className="app-button min-h-9 px-3.5 text-xs sm:text-sm"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    void updateOrderStatus(activeReportOrder, "completed")
-                                  }
-                                >
-                                  {t("Marcar como concluída")}
-                                </button>
-                              )}
-                              {(isAdmin ||
-                                [
-                                  "faturado",
-                                  "recebido_armazem",
-                                  "em_preparacao",
-                                  "pronto_entrega",
-                                  "saiu_entrega",
-                                  "concluido",
-                                ].includes(currentOrderStage)) && (
+                              {canRoleIssueInvoice(currentOperationalRole, currentOrderStage) && (
                                 <button
                                   type="button"
                                   onClick={() => setInvoiceModalOpen(true)}
@@ -6385,13 +6940,15 @@ function Workspace() {
                                   Emitir Fatura
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                onClick={() => void exportOrder(activeReportOrder)}
-                                className="app-secondary-button min-h-9 px-3.5 text-xs sm:text-sm"
-                              >
-                                {t("Exportar Excel")}
-                              </button>
+                              {canViewFinancials && (
+                                <button
+                                  type="button"
+                                  onClick={() => void exportOrder(activeReportOrder)}
+                                  className="app-secondary-button min-h-9 px-3.5 text-xs sm:text-sm"
+                                >
+                                  {t("Exportar Excel")}
+                                </button>
+                              )}
                             </div>
                           </div>
 
@@ -6418,12 +6975,16 @@ function Workspace() {
                                     Qtd.
                                   </th>
                                   <th className="border-b border-app-border px-4 py-3">Un.</th>
-                                  <th className="border-b border-app-border px-4 py-3 text-right">
-                                    Pr. Unitario
-                                  </th>
-                                  <th className="border-b border-app-border px-5 py-3 text-right sm:px-6">
-                                    Valor
-                                  </th>
+                                  {canViewFinancials && (
+                                    <>
+                                      <th className="border-b border-app-border px-4 py-3 text-right">
+                                        Pr. Unitario
+                                      </th>
+                                      <th className="border-b border-app-border px-5 py-3 text-right sm:px-6">
+                                        Valor
+                                      </th>
+                                    </>
+                                  )}
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-app-border">
@@ -6439,19 +7000,23 @@ function Workspace() {
                                         {Number(row[2]).toFixed(2).replace(".", ",")}
                                       </td>
                                       <td className="px-4 py-3 text-app-muted">{row[3]}</td>
-                                      <td className="px-4 py-3 text-right text-app-text tabular-nums">
-                                        {Number(row[4]).toFixed(2).replace(".", ",")}
-                                      </td>
-                                      <td className="px-5 py-3 text-right font-semibold text-app-text tabular-nums sm:px-6">
-                                        {Number(row[5]).toFixed(2).replace(".", ",")}
-                                      </td>
+                                      {canViewFinancials && (
+                                        <>
+                                          <td className="px-4 py-3 text-right text-app-text tabular-nums">
+                                            {Number(row[4]).toFixed(2).replace(".", ",")}
+                                          </td>
+                                          <td className="px-5 py-3 text-right font-semibold text-app-text tabular-nums sm:px-6">
+                                            {Number(row[5]).toFixed(2).replace(".", ",")}
+                                          </td>
+                                        </>
+                                      )}
                                     </tr>
                                   );
                                 })}
                                 {!exportRows.length && (
                                   <tr>
                                     <td
-                                      colSpan={6}
+                                      colSpan={canViewFinancials ? 6 : 4}
                                       className="px-5 py-10 text-center text-sm text-app-muted"
                                     >
                                       Este relatório ainda não contém artigos.
@@ -6459,7 +7024,7 @@ function Workspace() {
                                   </tr>
                                 )}
                               </tbody>
-                              {exportRows.length > 0 && orderTotal > 0 && (
+                              {canViewFinancials && exportRows.length > 0 && orderTotal > 0 && (
                                 <tfoot className="bg-app-shell/40">
                                   <tr>
                                     <td
@@ -6483,14 +7048,29 @@ function Workspace() {
                             currentStage={currentOrderStage}
                             meta={parsedOrderMeta.meta}
                             currentRole={currentOperationalRole}
+                            suggestedInvoiceNumber={formatInvoiceNumber(
+                              getGlobalOrderSequence(activeReportOrder),
+                              activeReportOrder.created_at,
+                            )}
+                            allOrdersForDuplicateCheck={orders}
+                            staffOptions={users.map((u) => ({
+                              id: u.id,
+                              username: u.username,
+                              role: getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
+                            }))}
                             busy={busy}
-                            onAdvanceStage={(nextStage, note, expectedDeliveryDate) =>
-                              handleAdvanceOrderStage(
-                                activeReportOrder,
-                                nextStage,
-                                note,
-                                expectedDeliveryDate,
-                              )
+                            onAdvanceStage={(nextStage, note, options) =>
+                              handleAdvanceOrderStage(activeReportOrder, nextStage, note, options)
+                            }
+                            onRejectOrder={(reason) => handleRejectOrder(activeReportOrder, reason)}
+                            onSendToWarehouse={(wId, wName, note) =>
+                              handleSendOrderToWarehouse(activeReportOrder, wId, wName, note)
+                            }
+                            onConfirmDelivery={(payload) =>
+                              handleConfirmOrderDelivery(activeReportOrder, payload)
+                            }
+                            onRecordException={(type, reason) =>
+                              handleRecordOrderException(activeReportOrder, type, reason)
                             }
                             onUpdateExpectedDelivery={(date) =>
                               handleUpdateExpectedDelivery(activeReportOrder, date)
@@ -6819,7 +7399,9 @@ function Workspace() {
                                 <th className="px-5 py-3.5">ID</th>
                                 <th className="px-4 py-3.5">Cliente</th>
                                 <th className="px-4 py-3.5">Estado</th>
-                                <th className="px-4 py-3.5 text-right">Total</th>
+                                {canViewFinancials && (
+                                  <th className="px-4 py-3.5 text-right">Total</th>
+                                )}
                                 <th className="px-5 py-3.5 text-center">Ações</th>
                               </tr>
                             </thead>
@@ -6851,9 +7433,11 @@ function Workspace() {
                                           {reportStatusText(order.status)}
                                         </span>
                                       </td>
-                                      <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
-                                        {formatMzn(total)}
-                                      </td>
+                                      {canViewFinancials && (
+                                        <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
+                                          {formatMzn(total)}
+                                        </td>
+                                      )}
                                       <td className="px-5 py-3 text-center">
                                         <button
                                           type="button"
@@ -6906,9 +7490,11 @@ function Workspace() {
                                         {outcomeLabel}
                                       </span>
                                     </td>
-                                    <td className="px-4 py-4 text-right font-medium text-app-muted tabular-nums">
-                                      —
-                                    </td>
+                                    {canViewFinancials && (
+                                      <td className="px-4 py-4 text-right font-medium text-app-muted tabular-nums">
+                                        —
+                                      </td>
+                                    )}
                                     <td className="px-5 py-3 text-center">
                                       <button
                                         type="button"
@@ -6926,7 +7512,7 @@ function Workspace() {
                               {!pagedReportEntries.length && (
                                 <tr>
                                   <td
-                                    colSpan={5}
+                                    colSpan={canViewFinancials ? 5 : 4}
                                     className="px-5 py-12 text-center text-sm text-app-muted"
                                   >
                                     <p>{t("Ainda não existem encomendas neste histórico.")}</p>
@@ -7015,6 +7601,8 @@ function Workspace() {
                     isAdmin={isAdmin}
                     showBackHome={!isAdmin}
                     currentUserId={userId}
+                    currentRole={currentOperationalRole}
+                    canViewFinancials={canViewFinancials}
                     orders={orders}
                     visits={routeVisits}
                     routes={routes}
@@ -7040,8 +7628,9 @@ function Workspace() {
                   />
                 )}
 
-                {page === "operations" && (isAdmin || isWarehouseRole(currentOperationalRole)) && (
+                {page === "operations" && (isAdmin || isOperationsRole(currentOperationalRole)) && (
                   <WarehouseStockLogsPanel
+                    currentUserId={userId}
                     currentRole={currentOperationalRole}
                     isAdmin={isAdmin}
                     showBackHome={!isAdmin}
@@ -7055,6 +7644,7 @@ function Workspace() {
                     onAdvanceOrderStage={(order, nextStage, note) =>
                       handleAdvanceOrderStage(order, nextStage, note)
                     }
+                    onSendToWarehouse={(order) => handleSendOrderToWarehouse(order)}
                     onOpenOrder={(orderId) => {
                       setActiveReportVisitId(null);
                       setActiveReportOrderId(orderId);
@@ -7229,6 +7819,7 @@ function Workspace() {
         users={users.map((u) => ({ id: u.id, username: u.username }))}
         getOrderDisplayId={getGlobalOrderDisplayId}
         getOrderTotal={getOrderTotalById}
+        canViewFinancials={canViewFinancials}
         onClose={() => setHistoryCompany(null)}
       />
     </main>

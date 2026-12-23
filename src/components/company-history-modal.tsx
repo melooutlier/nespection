@@ -8,6 +8,7 @@ import {
 } from "@/lib/domain-architecture";
 import {
   computeCompanyMetrics,
+  deliveryConditionLabel,
   getStageDef,
   isDateInPeriod,
   parseOrderMetaNote,
@@ -31,6 +32,7 @@ interface CompanyHistoryModalProps {
   users: { id: string; username: string }[];
   getOrderDisplayId: (order: Order) => string;
   getOrderTotal: (orderId: string) => number;
+  canViewFinancials?: boolean;
   onClose: () => void;
 }
 
@@ -44,6 +46,7 @@ export function CompanyHistoryModal({
   users,
   getOrderDisplayId,
   getOrderTotal,
+  canViewFinancials = true,
   onClose,
 }: CompanyHistoryModalProps) {
   const [period, setPeriod] = useState<CompanyPeriodFilter>("all");
@@ -73,8 +76,11 @@ export function CompanyHistoryModal({
       .map((order) => {
         const stage = resolveOrderStage(order.status, order.notes);
         const stageDef = getStageDef(stage);
-        const { visibleNote } = parseOrderMetaNote(order.notes);
+        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
         const total = getOrderTotal(order.id);
+        const deliveryInfo = meta.deliveryConfirmation
+          ? `Recebido por ${meta.deliveryConfirmation.receivedBy} (${deliveryConditionLabel(meta.deliveryConfirmation.condition)})`
+          : null;
         return {
           id: `o-${order.id}`,
           kind: "order" as const,
@@ -82,10 +88,18 @@ export function CompanyHistoryModal({
           title: `Encomenda ${getOrderDisplayId(order)}`,
           badge: stageDef.label,
           actor: userMap.get(order.created_by) ?? "Vendedor",
-          detail: `${total.toLocaleString("pt-MZ", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })} MT${visibleNote ? ` · ${visibleNote}` : ""}`,
+          detail: [
+            canViewFinancials
+              ? `${total.toLocaleString("pt-MZ", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })} MT`
+              : null,
+            deliveryInfo,
+            visibleNote || null,
+          ]
+            .filter(Boolean)
+            .join(" · "),
         };
       });
 
@@ -121,7 +135,7 @@ export function CompanyHistoryModal({
       });
 
     return [...orderEntries, ...visitEntries].sort((a, b) => b.at.localeCompare(a.at));
-  }, [company, orders, visits, routes, users, period, getOrderDisplayId, getOrderTotal]);
+  }, [company, orders, visits, routes, users, period, getOrderDisplayId, getOrderTotal, canViewFinancials]);
 
   if (!open || !company || !metrics) return null;
 

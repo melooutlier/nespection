@@ -1,6 +1,8 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Tables } from "@/integrations/supabase/types";
 import { encodeVisitNoteWithOutcome } from "./domain-architecture";
+import { hasPermission, resolveOrderStage } from "./operations-platform";
+import { resolveUserOperationalRoleOnServer } from "./rbac.server";
 
 export interface SubmitOrderItemInput {
   productId: string;
@@ -35,17 +37,12 @@ export async function submitOrderOnServer(
     return { mode: "client" };
   }
 
-  const { data: roleRows, error: roleError } = await supabaseAdmin
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", userId)
-    .in("role", ["staff", "admin"]);
-
-  if (roleError || !roleRows?.length) {
-    throw new Error("Sem permissão para registar encomendas.");
+  const caller = await resolveUserOperationalRoleOnServer(userId);
+  if (!hasPermission(caller.operationalRole, "orders.create")) {
+    throw new Error("O seu perfil não tem permissão para criar ou submeter encomendas.");
   }
 
-  const isAdmin = roleRows.some((row) => row.role === "admin");
+  const isAdmin = caller.isAdmin;
 
   let orderCompanyId = input.companyId?.trim() || "";
   let provisionalCompany: Tables<"companies"> | null = null;
@@ -227,24 +224,17 @@ export async function completeOrderOnServer(
     return { mode: "client" };
   }
 
-  const { data: roleRows, error: roleError } = await supabaseAdmin
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", userId)
-    .in("role", ["staff", "admin"]);
-
-  if (roleError || !roleRows?.length) {
-    throw new Error("Sem permissão para actualizar encomendas.");
+  const caller = await resolveUserOperationalRoleOnServer(userId);
+  if (caller.isAdmin) {
+    throw new Error("Apenas a equipa autorizada pode concluir a entrega pela etapa 09.");
   }
-
-  const isAdmin = roleRows.some((row) => row.role === "admin");
-  if (isAdmin) {
-    throw new Error("Apenas o utilizador pode marcar a encomenda como lançada.");
+  if (!hasPermission(caller.operationalRole, "orders.confirm_delivery")) {
+    throw new Error("Apenas o Administrador ou a Equipa de Entrega podem confirmar a entrega.");
   }
 
   const { data: order, error: orderError } = await supabaseAdmin
     .from("orders")
-    .select("id, created_by, status")
+    .select("id, created_by, status, notes")
     .eq("id", orderId)
     .maybeSingle();
 
@@ -252,11 +242,14 @@ export async function completeOrderOnServer(
   if (!order) {
     throw new Error("Encomenda não encontrada.");
   }
-  if (order.created_by !== userId) {
-    throw new Error("Só pode concluir as suas próprias encomendas.");
-  }
   if (order.status !== "submitted") {
     throw new Error("Apenas encomendas em andamento podem ser marcadas como concluídas.");
+  }
+  const currentStage = resolveOrderStage(order.status, order.notes);
+  if (currentStage !== "saiu_entrega") {
+    throw new Error(
+      "A encomenda precisa de passar pela expedição (etapa 08) antes de ser concluída.",
+    );
   }
 
   const { error: updateError } = await supabaseAdmin

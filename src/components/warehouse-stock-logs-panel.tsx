@@ -6,14 +6,20 @@ import {
   Package,
   Search,
   Send,
+  Truck,
+  Warehouse,
 } from "lucide-react";
 import type { Tables } from "@/integrations/supabase/types";
 import {
+  canAdvanceFromInvoicedToReceived,
   canRoleAdvanceToStage,
+  canRoleSendToWarehouse,
   getNextStage,
   getStageDef,
   getStockVisibility,
+  isDeliveryRole,
   operationalRoleLabel,
+  parseOrderMetaNote,
   resolveOrderStage,
   type AuditLogEntry,
   type OperationalRole,
@@ -26,6 +32,7 @@ type Order = Tables<"orders">;
 type Company = Tables<"companies">;
 
 interface WarehouseStockLogsPanelProps {
+  currentUserId: string;
   currentRole: OperationalRole;
   isAdmin: boolean;
   showBackHome?: boolean;
@@ -37,12 +44,14 @@ interface WarehouseStockLogsPanelProps {
   busy: boolean;
   getOrderDisplayId: (order: Order) => string;
   onAdvanceOrderStage: (order: Order, nextStage: OrderStageId, note: string) => Promise<void>;
+  onSendToWarehouse: (order: Order) => Promise<void>;
   onOpenOrder: (orderId: string) => void;
   onSaveStock: (productId: string, quantity: number, lowThreshold: number) => void;
   onBackHome: () => void;
 }
 
 export function WarehouseStockLogsPanel({
+  currentUserId,
   currentRole,
   isAdmin,
   showBackHome = false,
@@ -54,11 +63,15 @@ export function WarehouseStockLogsPanel({
   busy,
   getOrderDisplayId,
   onAdvanceOrderStage,
+  onSendToWarehouse,
   onOpenOrder,
   onSaveStock,
   onBackHome,
 }: WarehouseStockLogsPanelProps) {
-  const [tab, setTab] = useState<"warehouse" | "stock" | "logs">("warehouse");
+  const isDelivery = isDeliveryRole(currentRole);
+  const [tab, setTab] = useState<"warehouse" | "delivery" | "stock" | "logs">(
+    isDelivery ? "delivery" : "warehouse",
+  );
   const [stockSearch, setStockSearch] = useState("");
   const [logSearch, setLogSearch] = useState("");
   const [logRoleFilter, setLogRoleFilter] = useState("all");
@@ -76,8 +89,11 @@ export function WarehouseStockLogsPanel({
       .filter((order) => {
         if (order.status === "draft") return false;
         const stage = resolveOrderStage(order.status, order.notes);
+        const { meta } = parseOrderMetaNote(order.notes);
+        if (stage === "faturado") {
+          return isAdmin || Boolean(meta.sentToWarehouseAt);
+        }
         return [
-          "faturado",
           "recebido_armazem",
           "em_preparacao",
           "pronto_entrega",
@@ -85,7 +101,24 @@ export function WarehouseStockLogsPanel({
         ].includes(stage);
       })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  }, [orders]);
+  }, [orders, isAdmin]);
+
+  const deliveryOrders = useMemo(() => {
+    return orders
+      .filter((order) => {
+        if (order.status === "draft") return false;
+        const stage = resolveOrderStage(order.status, order.notes);
+        if (stage !== "saiu_entrega" && stage !== "concluido") return false;
+        if (!isAdmin && isDelivery) {
+          const { meta } = parseOrderMetaNote(order.notes);
+          if (meta.assignedDeliveryUserId && meta.assignedDeliveryUserId !== currentUserId) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [orders, isAdmin, isDelivery, currentUserId]);
 
   const filteredProducts = useMemo(() => {
     const q = stockSearch.trim().toLocaleLowerCase("pt-MZ");
@@ -106,6 +139,8 @@ export function WarehouseStockLogsPanel({
     });
   }, [auditLogs, logSearch, logRoleFilter]);
 
+  const canSeeWarehouseQueue = isAdmin || !isDelivery;
+  const canSeeDeliveryQueue = isAdmin || isDelivery || currentRole === "armazem_responsavel";
   const canManageStock = isAdmin || currentRole === "armazem_responsavel";
 
   return (
@@ -123,26 +158,44 @@ export function WarehouseStockLogsPanel({
             </button>
           )}
           <h2 className="text-2xl font-bold tracking-tight text-app-text">
-            Armazém, Stock & Logs
+            {isDelivery ? "Entregas Atribuídas" : "Armazém, Stock & Logs"}
           </h2>
           <p className="mt-0.5 text-sm text-app-muted">
-            Gestão da fila de preparação do armazém, controlo de stock e registo de atividades por utilizador.
+            {isDelivery
+              ? "Consulte as encomendas em rota e confirme a entrega ao cliente (etapa 09)."
+              : "Gestão da fila de preparação do armazém, expedição, controlo de stock e registo de atividades por utilizador."}
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-app-border bg-card p-1">
-          <button
-            type="button"
-            onClick={() => setTab("warehouse")}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
-              tab === "warehouse"
-                ? "bg-app-accent text-app-active-foreground"
-                : "text-app-muted hover:text-app-text"
-            }`}
-          >
-            <ClipboardCheck className="size-3.5" />
-            Armazém ({warehouseOrders.length})
-          </button>
+        <div className="inline-flex flex-wrap rounded-lg border border-app-border bg-card p-1">
+          {canSeeWarehouseQueue && (
+            <button
+              type="button"
+              onClick={() => setTab("warehouse")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tab === "warehouse"
+                  ? "bg-app-accent text-app-active-foreground"
+                  : "text-app-muted hover:text-app-text"
+              }`}
+            >
+              <ClipboardCheck className="size-3.5" />
+              Armazém ({warehouseOrders.length})
+            </button>
+          )}
+          {canSeeDeliveryQueue && (
+            <button
+              type="button"
+              onClick={() => setTab("delivery")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tab === "delivery"
+                  ? "bg-app-accent text-app-active-foreground"
+                  : "text-app-muted hover:text-app-text"
+              }`}
+            >
+              <Truck className="size-3.5" />
+              Entregas ({deliveryOrders.length})
+            </button>
+          )}
           {canManageStock && (
             <button
               type="button"
@@ -174,16 +227,22 @@ export function WarehouseStockLogsPanel({
         </div>
       </div>
 
-      {tab === "warehouse" && (
+      {tab === "warehouse" && canSeeWarehouseQueue && (
         <div className="app-card divide-y divide-app-border overflow-hidden">
           {warehouseOrders.length > 0 ? (
             warehouseOrders.map((order) => {
               const stage = resolveOrderStage(order.status, order.notes);
+              const { meta } = parseOrderMetaNote(order.notes);
               const stageDef = getStageDef(stage);
               const nextStage = getNextStage(stage);
-              const canAdvance = nextStage
-                ? canRoleAdvanceToStage(currentRole, nextStage.id)
-                : false;
+              const awaitingDispatch =
+                stage === "faturado" && !canAdvanceFromInvoicedToReceived(meta);
+              const canSend = canRoleSendToWarehouse(currentRole, stage, meta);
+              const canAdvance =
+                !awaitingDispatch &&
+                nextStage &&
+                nextStage.id !== "concluido" &&
+                canRoleAdvanceToStage(currentRole, nextStage.id);
               const companyName = companyMap.get(order.company_id) ?? "Cliente";
 
               return (
@@ -202,11 +261,24 @@ export function WarehouseStockLogsPanel({
                       </button>
                       <span className="font-semibold text-app-text">{companyName}</span>
                       <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                        {stageDef.step}. {stageDef.label}
+                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
                       </span>
+                      {meta.invoiceNumber && (
+                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                          {meta.invoiceNumber}
+                        </span>
+                      )}
+                      {awaitingDispatch && (
+                        <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Aguarda envio ao Armazém
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-app-muted">
                       {new Date(order.created_at).toLocaleString("pt-MZ")} · {stageDef.description}
+                      {meta.assignedWarehouseUserName
+                        ? ` · Resp.: ${meta.assignedWarehouseUserName}`
+                        : ""}
                     </p>
                   </div>
 
@@ -218,13 +290,22 @@ export function WarehouseStockLogsPanel({
                     >
                       Ver timeline
                     </button>
+                    {canSend && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void onSendToWarehouse(order)}
+                        className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
+                      >
+                        <Warehouse className="size-3.5" />
+                        Enviar ao Armazém
+                      </button>
+                    )}
                     {nextStage && canAdvance && (
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() =>
-                          void onAdvanceOrderStage(order, nextStage.id, "")
-                        }
+                        onClick={() => void onAdvanceOrderStage(order, nextStage.id, "")}
                         className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
                       >
                         <Send className="size-3.5" />
@@ -237,7 +318,72 @@ export function WarehouseStockLogsPanel({
             })
           ) : (
             <div className="px-5 py-12 text-center text-sm text-app-muted">
-              Não existem encomendas faturadas ou em preparação no armazém neste momento.
+              Não existem encomendas enviadas para o armazém neste momento.
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "delivery" && canSeeDeliveryQueue && (
+        <div className="app-card divide-y divide-app-border overflow-hidden">
+          {deliveryOrders.length > 0 ? (
+            deliveryOrders.map((order) => {
+              const stage = resolveOrderStage(order.status, order.notes);
+              const { meta } = parseOrderMetaNote(order.notes);
+              const stageDef = getStageDef(stage);
+              const companyName = companyMap.get(order.company_id) ?? "Cliente";
+
+              return (
+                <div
+                  key={order.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenOrder(order.id)}
+                        className="font-bold text-app-text hover:text-success tabular-nums"
+                      >
+                        {getOrderDisplayId(order)}
+                      </button>
+                      <span className="font-semibold text-app-text">{companyName}</span>
+                      <span
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                          stage === "concluido"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : "border-sky-200 bg-sky-50 text-sky-800"
+                        }`}
+                      >
+                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-app-muted">
+                      {meta.assignedDeliveryUserName
+                        ? `Equipa: ${meta.assignedDeliveryUserName} · `
+                        : ""}
+                      {meta.deliveryConfirmation
+                        ? `Recebido por ${meta.deliveryConfirmation.receivedBy} em ${new Date(meta.deliveryConfirmation.confirmedAt).toLocaleString("pt-MZ")}`
+                        : "Pronta para confirmação de entrega"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onOpenOrder(order.id)}
+                    className={
+                      stage === "saiu_entrega"
+                        ? "app-button min-h-9 px-3 text-xs"
+                        : "app-secondary-button min-h-9 px-3 text-xs"
+                    }
+                  >
+                    {stage === "saiu_entrega" ? "Confirmar Entrega" : "Ver detalhe"}
+                  </button>
+                </div>
+              );
+            })
+          ) : (
+            <div className="px-5 py-12 text-center text-sm text-app-muted">
+              Não existem encomendas atribuídas para entrega neste momento.
             </div>
           )}
         </div>
@@ -384,6 +530,7 @@ export function WarehouseStockLogsPanel({
               <option value="vendedor">Vendedor</option>
               <option value="armazem_responsavel">Responsável do Armazém</option>
               <option value="armazem_pessoal">Pessoal do Armazém</option>
+              <option value="entrega">Equipa de Entrega</option>
             </select>
           </div>
 
