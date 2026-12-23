@@ -229,7 +229,7 @@ export async function completeOrderOnServer(
     throw new Error("Apenas a equipa autorizada pode concluir a entrega pela etapa 09.");
   }
   if (!hasPermission(caller.operationalRole, "orders.confirm_delivery")) {
-    throw new Error("Apenas o Administrador ou a Equipa de Entrega podem confirmar a entrega.");
+    throw new Error("Apenas o Administrador ou o Armazenista podem confirmar a entrega.");
   }
 
   const { data: order, error: orderError } = await supabaseAdmin

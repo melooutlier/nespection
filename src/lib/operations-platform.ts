@@ -1,11 +1,6 @@
 import { parseVisitNoteOutcome, toRouteStopStatus } from "./domain-architecture";
 
-export type OperationalRole =
-  | "admin"
-  | "vendedor"
-  | "armazem_responsavel"
-  | "armazem_pessoal"
-  | "entrega";
+export type OperationalRole = "admin" | "vendedor" | "armazem_responsavel";
 
 export type AppPermission =
   | "users.manage"
@@ -69,16 +64,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<OperationalRole, readonly AppPerm
     "orders.prepare_warehouse",
     "orders.ready_warehouse",
     "orders.dispatch_delivery",
+    "orders.view_delivery",
+    "orders.confirm_delivery",
     "stock.manage",
     "calendar.view",
   ],
-  armazem_pessoal: [
-    "orders.view_warehouse",
-    "orders.prepare_warehouse",
-    "orders.ready_warehouse",
-    "calendar.view",
-  ],
-  entrega: ["orders.view_delivery", "orders.confirm_delivery", "calendar.view"],
 };
 
 export const ROLE_RESPONSIBILITIES: readonly {
@@ -108,30 +98,12 @@ export const ROLE_RESPONSIBILITIES: readonly {
   },
   {
     role: "armazem_responsavel",
-    title: "Armazenista (Responsável)",
+    title: "Armazenista",
     items: [
-      "Consulta das encomendas enviadas ao armazém",
-      "Confirmação da receção (05) e expedição (08)",
-      "Gestão da preparação e stock do armazém",
-      "Confirmação de encomendas prontas para entrega (07)",
-    ],
-  },
-  {
-    role: "armazem_pessoal",
-    title: "Armazenista (Operador)",
-    items: [
-      "Consulta das encomendas em preparação no armazém",
-      "Execução da separação e conferência (06–07)",
-      "Registo de ocorrências/exceções operacionais",
-    ],
-  },
-  {
-    role: "entrega",
-    title: "Equipa de Entrega",
-    items: [
-      "Consulta apenas das encomendas atribuídas em rota (08–09)",
-      "Confirmação obrigatória da entrega ao cliente (09)",
-      "Consulta do calendário das suas entregas",
+      "Consulta das encomendas destinadas ao armazém",
+      "Confirmação da receção (05) e preparação (06–07)",
+      "Gestão do stock e expedição para entrega (08)",
+      "Confirmação da entrega ao cliente (09)",
     ],
   },
 ];
@@ -139,12 +111,23 @@ export const ROLE_RESPONSIBILITIES: readonly {
 export function isValidNonAdminOperationalRole(
   value: unknown,
 ): value is Exclude<OperationalRole, "admin"> {
-  return (
-    value === "vendedor" ||
+  return value === "vendedor" || value === "armazem_responsavel";
+}
+
+export function normalizeOperationalRole(
+  value: unknown,
+  isAdmin = false,
+): OperationalRole {
+  if (isAdmin || value === "admin") return "admin";
+  if (
     value === "armazem_responsavel" ||
     value === "armazem_pessoal" ||
-    value === "entrega"
-  );
+    value === "entrega" ||
+    value === "armazenista"
+  ) {
+    return "armazem_responsavel";
+  }
+  return "vendedor";
 }
 
 export function getPermissionsForRole(role: OperationalRole): readonly AppPermission[] {
@@ -230,7 +213,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     step: 6,
     label: "Em preparação",
     description: "Separação dos produtos no armazém",
-    allowedRoles: ["armazem_responsavel", "armazem_pessoal", "admin"],
+    allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "submitted",
   },
   {
@@ -238,14 +221,14 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     step: 7,
     label: "Pronto para entrega",
     description: "Conferência final concluída",
-    allowedRoles: ["armazem_responsavel", "armazem_pessoal", "admin"],
+    allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "submitted",
   },
   {
     id: "saiu_entrega",
     step: 8,
     label: "Saiu para entrega",
-    description: "Expedição para a Equipa de Entrega",
+    description: "Expedição para entrega ao cliente",
     allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "submitted",
   },
@@ -254,7 +237,7 @@ export const ORDER_STAGES: readonly OrderStageDef[] = [
     step: 9,
     label: "Concluído",
     description: "Entrega confirmada ao cliente",
-    allowedRoles: ["entrega", "admin"],
+    allowedRoles: ["armazem_responsavel", "admin"],
     dbStatus: "completed",
   },
 ];
@@ -460,7 +443,7 @@ export function canUserViewOrderByRole(params: {
   const stage = resolveOrderStage(order.status, order.notes);
   const { meta } = parseOrderMetaNote(order.notes);
 
-  if (role === "armazem_responsavel" || role === "armazem_pessoal") {
+  if (role === "armazem_responsavel") {
     if (["recebido_armazem", "em_preparacao", "pronto_entrega", "saiu_entrega", "concluido"].includes(stage)) {
       return true;
     }
@@ -469,15 +452,6 @@ export function canUserViewOrderByRole(params: {
       return true;
     }
     return false;
-  }
-
-  if (role === "entrega") {
-    if (stage !== "saiu_entrega" && stage !== "concluido") return false;
-    // If assigned to a specific driver, restrict to that driver; otherwise visible to delivery team
-    if (meta.assignedDeliveryUserId && meta.assignedDeliveryUserId !== userId) {
-      return false;
-    }
-    return true;
   }
 
   return order.created_by === userId;
@@ -538,31 +512,23 @@ export function deliveryConditionLabel(condition: DeliveryCondition): string {
 
 // ---------- Operational Roles ----------
 
-export function operationalRoleLabel(role: OperationalRole): string {
-  switch (role) {
+export function operationalRoleLabel(role: OperationalRole | string): string {
+  switch (normalizeOperationalRole(role)) {
     case "admin":
       return "Administrador";
     case "vendedor":
       return "Vendedor";
     case "armazem_responsavel":
-      return "Armazenista (Responsável)";
-    case "armazem_pessoal":
-      return "Pessoal do Armazém";
-    case "entrega":
-      return "Equipa de Entrega";
+      return "Armazenista";
   }
 }
 
 export function isWarehouseRole(role: OperationalRole): boolean {
-  return role === "armazem_responsavel" || role === "armazem_pessoal";
-}
-
-export function isDeliveryRole(role: OperationalRole): boolean {
-  return role === "entrega";
+  return role === "armazem_responsavel";
 }
 
 export function isOperationsRole(role: OperationalRole): boolean {
-  return isWarehouseRole(role) || isDeliveryRole(role);
+  return isWarehouseRole(role);
 }
 
 const ROLE_STORAGE_KEY = "nspection_user_operational_roles_v1";
@@ -596,15 +562,7 @@ export function getEffectiveOperationalRole(
   if (isAdmin) return "admin";
   const map = roleMap ?? loadOperationalRoleMap();
   const stored = map[userId];
-  if (
-    stored === "vendedor" ||
-    stored === "armazem_responsavel" ||
-    stored === "armazem_pessoal" ||
-    stored === "entrega"
-  ) {
-    return stored;
-  }
-  return "vendedor";
+  return stored ? normalizeOperationalRole(stored, false) : "vendedor";
 }
 
 // ---------- Stock Control ----------

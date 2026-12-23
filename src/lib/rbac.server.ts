@@ -15,6 +15,7 @@ import {
   getStageDef,
   isDuplicateInvoiceNumber,
   isValidNonAdminOperationalRole,
+  normalizeOperationalRole,
   parseOrderMetaNote,
   resolveOrderStage,
   validateDeliveryConfirmation,
@@ -64,11 +65,7 @@ export async function resolveUserOperationalRoleOnServer(
 
   const isAdmin = roleRows.some((row) => row.role === "admin");
   const rawMetaRole = authUser?.user?.app_metadata?.["operational_role"];
-  const operationalRole: OperationalRole = isAdmin
-    ? "admin"
-    : isValidNonAdminOperationalRole(rawMetaRole)
-      ? rawMetaRole
-      : "vendedor";
+  const operationalRole: OperationalRole = normalizeOperationalRole(rawMetaRole, isAdmin);
 
   const username =
     profile?.username ??
@@ -128,7 +125,7 @@ export async function listOperationalRolesOnServer(
       continue;
     }
     const metaRole = user.app_metadata?.["operational_role"];
-    roleMap[user.id] = isValidNonAdminOperationalRole(metaRole) ? metaRole : "vendedor";
+    roleMap[user.id] = normalizeOperationalRole(metaRole, false);
   }
 
   return { mode: "server", roleMap };

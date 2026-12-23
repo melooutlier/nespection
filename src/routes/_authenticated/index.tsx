@@ -111,13 +111,13 @@ import {
   getEffectiveOperationalRole,
   getStageDef,
   getStockVisibility,
-  isDeliveryRole,
   isDuplicateInvoiceNumber,
   isOperationsRole,
   isWarehouseRole,
   loadAuditLogs,
   loadOperationalRoleMap,
   loadStockMap,
+  normalizeOperationalRole,
   operationalRoleLabel,
   parseOrderMetaNote,
   resolveOrderStage,
@@ -603,12 +603,33 @@ function Workspace() {
       setOrderItems(itemsRes.data ?? []);
       setRoutes(routesRes.data ?? []);
       setRouteVisits(routeVisitsRes.data ?? []);
+      const metaOperationalRole = normalizeOperationalRole(
+        auth.user.app_metadata?.["operational_role"],
+        admin,
+      );
+      setRoleMap((current) => {
+        const next = { ...current, [auth.user.id]: metaOperationalRole };
+        saveOperationalRoleMap(next);
+        return next;
+      });
       if (admin) {
         const { data: userData, error: userError } = await supabase.functions.invoke<{
           users: AppUser[];
         }>("manage-users", { body: { action: "list" } });
         if (userError) throw userError;
-        setUsers(userData?.users ?? []);
+        const listedUsers = userData?.users ?? [];
+        setUsers(listedUsers);
+        setRoleMap((current) => {
+          const next = { ...current };
+          for (const u of listedUsers) {
+            const rawRole = (u as AppUser & { operationalRole?: string }).operationalRole;
+            if (u.isAdmin || rawRole) {
+              next[u.id] = normalizeOperationalRole(rawRole, u.isAdmin);
+            }
+          }
+          saveOperationalRoleMap(next);
+          return next;
+        });
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível carregar os dados.");
@@ -2534,7 +2555,7 @@ function Workspace() {
                   ? "devolucao"
                   : "atraso",
             at: nowIso,
-            actorName: username || "Equipa de Entrega",
+            actorName: username || "Armazenista",
             actorRole: currentOperationalRole,
             reason: payload.notes,
             stage: "concluido",
@@ -2548,7 +2569,7 @@ function Workspace() {
             confirmedAt: payload.confirmedAt,
             condition: payload.condition,
             notes: payload.notes || undefined,
-            actorName: username || "Equipa de Entrega",
+            actorName: username || "Armazenista",
             actorRole: currentOperationalRole,
           },
           exceptions: nextExceptions,
@@ -2558,7 +2579,7 @@ function Workspace() {
               id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               stage: "concluido",
               at: nowIso,
-              actorName: username || "Equipa de Entrega",
+              actorName: username || "Armazenista",
               actorRole: currentOperationalRole,
               actionType: "entrega",
               note: `Recebido por ${payload.receivedBy} · ${deliveryConditionLabel(payload.condition)}${payload.notes ? ` — ${payload.notes}` : ""}`,
@@ -2766,18 +2787,11 @@ function Workspace() {
         { id: "history", label: "Relatórios de Encomendas", icon: BarChart3 },
         { id: "users", label: "Utilizadores", icon: UserRound },
       ]
-    : isDeliveryRole(currentOperationalRole)
+    : isWarehouseRole(currentOperationalRole)
       ? [
           { id: "home", label: "Início", icon: Home },
-          { id: "operations", label: "Entregas", icon: Truck },
+          { id: "operations", label: "Armazém", icon: Warehouse },
           { id: "calendar", label: "Calendário", icon: CalendarDays },
-          { id: "history", label: "Relatórios", icon: BarChart3 },
-        ]
-      : isWarehouseRole(currentOperationalRole)
-        ? [
-            { id: "home", label: "Início", icon: Home },
-            { id: "operations", label: "Armazém", icon: Warehouse },
-            { id: "calendar", label: "Calendário", icon: CalendarDays },
             { id: "history", label: "Relatórios", icon: BarChart3 },
           ]
         : [
@@ -3033,35 +3047,11 @@ function Workspace() {
                             : "lg:grid-cols-4"
                         }`}
                       >
-                        {(isDeliveryRole(currentOperationalRole)
+                        {(isWarehouseRole(currentOperationalRole)
                           ? [
                               {
                                 id: "operations" as Page,
-                                title: "Entregas",
-                                subtitle: "Encomendas em rota e confirmação",
-                                icon: Truck,
-                                iconWrap: "bg-sky-50 text-sky-700",
-                              },
-                              {
-                                id: "calendar" as Page,
-                                title: "Calendário",
-                                subtitle: "Entregas previstas e concluídas",
-                                icon: CalendarDays,
-                                iconWrap: "bg-app-blue/10 text-app-blue",
-                              },
-                              {
-                                id: "history" as Page,
-                                title: "Relatórios",
-                                subtitle: "Consultar histórico de entregas",
-                                icon: BarChart3,
-                                iconWrap: "bg-app-orange/15 text-warning-foreground",
-                              },
-                            ]
-                          : isWarehouseRole(currentOperationalRole)
-                            ? [
-                                {
-                                  id: "operations" as Page,
-                                  title: "Armazém",
+                                title: "Armazém",
                                   subtitle: "Receção, preparação e stock",
                                   icon: Warehouse,
                                   iconWrap: "bg-emerald-50 text-emerald-700",
@@ -6314,7 +6304,7 @@ function Workspace() {
                         + Criar utilizador
                       </button>
                     </div>
-                    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                    <div className="grid gap-3 md:grid-cols-3">
                       {ROLE_RESPONSIBILITIES.map((roleDef) => (
                         <div
                           key={roleDef.role}
@@ -6364,11 +6354,7 @@ function Workspace() {
                                 }
                               >
                                 <option value="vendedor">Vendedor</option>
-                                <option value="armazem_responsavel">
-                                  Armazenista (Responsável)
-                                </option>
-                                <option value="armazem_pessoal">Pessoal do Armazém</option>
-                                <option value="entrega">Equipa de Entrega</option>
+                                <option value="armazem_responsavel">Armazenista</option>
                               </select>
                             )}
                             <button
@@ -6504,11 +6490,7 @@ function Workspace() {
                                   }
                                 >
                                   <option value="vendedor">Vendedor</option>
-                                  <option value="armazem_responsavel">
-                                    Armazenista (Responsável)
-                                  </option>
-                                  <option value="armazem_pessoal">Pessoal do Armazém</option>
-                                  <option value="entrega">Equipa de Entrega</option>
+                                  <option value="armazem_responsavel">Armazenista</option>
                                 </select>
                               </label>
                             )}

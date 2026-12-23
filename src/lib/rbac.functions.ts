@@ -2,12 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
-const operationalRoleSchema = z.enum([
-  "vendedor",
-  "armazem_responsavel",
-  "armazem_pessoal",
-  "entrega",
-]);
+const operationalRoleSchema = z.enum(["vendedor", "armazem_responsavel"]);
 
 const orderStageSchema = z.enum([
   "iniciado",

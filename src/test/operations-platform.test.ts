@@ -18,6 +18,7 @@ import {
   hasPermission,
   isDuplicateInvoiceNumber,
   isValidNonAdminOperationalRole,
+  normalizeOperationalRole,
   parseOrderMetaNote,
   ROLE_RESPONSIBILITIES,
   resolveOrderStage,
@@ -61,20 +62,18 @@ describe("operations-platform domain helpers & RBAC", () => {
     expect(resolveOrderStage("submitted", null)).toBe("pendente_primavera");
     expect(resolveOrderStage("completed", null)).toBe("concluido");
 
-    // Stage permissions
+    // Stage permissions (3 roles: admin, vendedor, armazem_responsavel)
     expect(canRoleAdvanceToStage("vendedor", "faturado")).toBe(false);
-    expect(canRoleAdvanceToStage("armazem_pessoal", "faturado")).toBe(false);
+    expect(canRoleAdvanceToStage("armazem_responsavel", "faturado")).toBe(false);
     expect(canRoleAdvanceToStage("admin", "faturado")).toBe(true);
 
-    expect(canRoleAdvanceToStage("armazem_pessoal", "recebido_armazem")).toBe(false);
     expect(canRoleAdvanceToStage("armazem_responsavel", "recebido_armazem")).toBe(true);
-    expect(canRoleAdvanceToStage("armazem_pessoal", "em_preparacao")).toBe(true);
-    expect(canRoleAdvanceToStage("armazem_pessoal", "pronto_entrega")).toBe(true);
-    expect(canRoleAdvanceToStage("armazem_pessoal", "saiu_entrega")).toBe(false);
+    expect(canRoleAdvanceToStage("armazem_responsavel", "em_preparacao")).toBe(true);
+    expect(canRoleAdvanceToStage("armazem_responsavel", "pronto_entrega")).toBe(true);
     expect(canRoleAdvanceToStage("armazem_responsavel", "saiu_entrega")).toBe(true);
 
     expect(canRoleAdvanceToStage("vendedor", "concluido")).toBe(false);
-    expect(canRoleAdvanceToStage("entrega", "concluido")).toBe(true);
+    expect(canRoleAdvanceToStage("armazem_responsavel", "concluido")).toBe(true);
     expect(canRoleAdvanceToStage("admin", "concluido")).toBe(true);
 
     // Rejection & editing guards
@@ -87,10 +86,7 @@ describe("operations-platform domain helpers & RBAC", () => {
     expect(canRoleViewFinancials("admin")).toBe(true);
     expect(canRoleViewFinancials("vendedor")).toBe(true);
     expect(canRoleViewFinancials("armazem_responsavel")).toBe(false);
-    expect(canRoleViewFinancials("armazem_pessoal")).toBe(false);
-    expect(canRoleViewFinancials("entrega")).toBe(false);
     expect(canRoleIssueInvoice("armazem_responsavel", "faturado")).toBe(false);
-    expect(canRoleIssueInvoice("entrega", "saiu_entrega")).toBe(false);
     expect(canRoleIssueInvoice("admin", "pendente_aprovacao")).toBe(true);
 
     expect(getNextStage("pendente_aprovacao")?.id).toBe("faturado");
@@ -116,7 +112,7 @@ describe("operations-platform domain helpers & RBAC", () => {
     ).toBe(true);
   });
 
-  it("isolates order visibility per role including ENTREGA route assignment", () => {
+  it("isolates order visibility across the 3 roles (admin, vendedor, armazenista)", () => {
     const undispatchedInvoiced = {
       created_by: "seller-1",
       status: "submitted",
@@ -130,13 +126,10 @@ describe("operations-platform domain helpers & RBAC", () => {
         "",
       ),
     };
-    const outForDeliveryDriverA = {
+    const outForDelivery = {
       created_by: "seller-1",
       status: "submitted",
-      notes: encodeOrderMetaNote(
-        { stage: "saiu_entrega", assignedDeliveryUserId: "driver-a" },
-        "",
-      ),
+      notes: encodeOrderMetaNote({ stage: "saiu_entrega" }, ""),
     };
 
     expect(
@@ -155,25 +148,11 @@ describe("operations-platform domain helpers & RBAC", () => {
     ).toBe(true);
     expect(
       canUserViewOrderByRole({
-        role: "entrega",
-        userId: "driver-a",
-        order: outForDeliveryDriverA,
+        role: "armazem_responsavel",
+        userId: "wh-1",
+        order: outForDelivery,
       }),
     ).toBe(true);
-    expect(
-      canUserViewOrderByRole({
-        role: "entrega",
-        userId: "driver-b",
-        order: outForDeliveryDriverA,
-      }),
-    ).toBe(false);
-    expect(
-      canUserViewOrderByRole({
-        role: "entrega",
-        userId: "driver-a",
-        order: dispatchedInvoiced,
-      }),
-    ).toBe(false);
     expect(
       canUserViewOrderByRole({
         role: "vendedor",
@@ -294,15 +273,22 @@ describe("operations-platform domain helpers & RBAC", () => {
     expect(summary.conversionRate).toBe(33);
   });
 
-  it("enforces permission matrix and operational role allowlist across all roles", () => {
-    // Allowlist rejects admin escalation and arbitrary values
+  it("enforces permission matrix and allowlist for exactly 3 roles (admin, vendedor, armazenista)", () => {
+    // Allowlist accepts only vendedor and armazem_responsavel
     expect(isValidNonAdminOperationalRole("vendedor")).toBe(true);
     expect(isValidNonAdminOperationalRole("armazem_responsavel")).toBe(true);
-    expect(isValidNonAdminOperationalRole("armazem_pessoal")).toBe(true);
-    expect(isValidNonAdminOperationalRole("entrega")).toBe(true);
+    expect(isValidNonAdminOperationalRole("armazem_pessoal")).toBe(false);
+    expect(isValidNonAdminOperationalRole("entrega")).toBe(false);
     expect(isValidNonAdminOperationalRole("admin")).toBe(false);
     expect(isValidNonAdminOperationalRole("superadmin")).toBe(false);
     expect(isValidNonAdminOperationalRole(null)).toBe(false);
+
+    // Legacy normalization keeps old stored roles working cleanly
+    expect(normalizeOperationalRole("armazem_pessoal")).toBe("armazem_responsavel");
+    expect(normalizeOperationalRole("entrega")).toBe("armazem_responsavel");
+    expect(normalizeOperationalRole("armazenista")).toBe("armazem_responsavel");
+    expect(normalizeOperationalRole("admin", true)).toBe("admin");
+    expect(normalizeOperationalRole("unknown")).toBe("vendedor");
 
     // Administrador: full control
     expect(hasPermission("admin", "users.manage")).toBe(true);
@@ -320,41 +306,28 @@ describe("operations-platform domain helpers & RBAC", () => {
     expect(hasPermission("vendedor", "orders.receive_warehouse")).toBe(false);
     expect(hasPermission("vendedor", "reports.view_all")).toBe(false);
 
-    // Armazenista (Responsável): warehouse & stock only, no financials or user admin
-    expect(hasPermission("armazem_responsavel", "orders.view_warehouse")).toBe(true);
-    expect(hasPermission("armazem_responsavel", "orders.receive_warehouse")).toBe(true);
-    expect(hasPermission("armazem_responsavel", "orders.prepare_warehouse")).toBe(true);
-    expect(hasPermission("armazem_responsavel", "orders.ready_warehouse")).toBe(true);
-    expect(hasPermission("armazem_responsavel", "orders.dispatch_delivery")).toBe(true);
-    expect(hasPermission("armazem_responsavel", "stock.manage")).toBe(true);
+    // Armazenista: warehouse, stock & delivery confirmation (05–09), no financials or user admin
+    expect(getPermissionsForRole("armazem_responsavel")).toEqual([
+      "orders.view_warehouse",
+      "orders.receive_warehouse",
+      "orders.prepare_warehouse",
+      "orders.ready_warehouse",
+      "orders.dispatch_delivery",
+      "orders.view_delivery",
+      "orders.confirm_delivery",
+      "stock.manage",
+      "calendar.view",
+    ]);
     expect(hasPermission("armazem_responsavel", "orders.create")).toBe(false);
     expect(hasPermission("armazem_responsavel", "orders.confirm")).toBe(false);
     expect(hasPermission("armazem_responsavel", "financials.view")).toBe(false);
     expect(hasPermission("armazem_responsavel", "users.manage")).toBe(false);
 
-    // Armazenista (Operador): picking & ready only, cannot confirm receipt (05) or dispatch (08)
-    expect(hasPermission("armazem_pessoal", "orders.prepare_warehouse")).toBe(true);
-    expect(hasPermission("armazem_pessoal", "orders.ready_warehouse")).toBe(true);
-    expect(hasPermission("armazem_pessoal", "orders.receive_warehouse")).toBe(false);
-    expect(hasPermission("armazem_pessoal", "orders.dispatch_delivery")).toBe(false);
-    expect(hasPermission("armazem_pessoal", "financials.view")).toBe(false);
-
-    // Equipa de Entrega: assigned deliveries only
-    expect(getPermissionsForRole("entrega")).toEqual([
-      "orders.view_delivery",
-      "orders.confirm_delivery",
-      "calendar.view",
-    ]);
-    expect(hasPermission("entrega", "orders.create")).toBe(false);
-    expect(hasPermission("entrega", "financials.view")).toBe(false);
-
-    // Role responsibilities matrix covers all 5 roles
+    // Role responsibilities matrix covers exactly 3 roles
     expect(ROLE_RESPONSIBILITIES.map((r) => r.role)).toEqual([
       "admin",
       "vendedor",
       "armazem_responsavel",
-      "armazem_pessoal",
-      "entrega",
     ]);
   });
 });

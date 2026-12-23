@@ -141,16 +141,12 @@ export function OrderWorkflowTimeline({
     nextStage?.id === "recebido_armazem" && !canAdvanceFromInvoicedToReceived(meta);
   const canEditDeliveryDate = currentRole === "admin" || (currentRole === "vendedor" && currentDef.step <= 3);
   const canIssueInvoice = canRoleIssueInvoice(currentRole, currentStage);
-  const canRecordException =
-    currentRole === "admin" ||
-    currentRole === "armazem_responsavel" ||
-    currentRole === "armazem_pessoal" ||
-    currentRole === "entrega";
+  const canRecordException = currentRole === "admin" || currentRole === "armazem_responsavel";
 
-  const warehouseUsers = staffOptions.filter(
-    (s) => s.role === "armazem_responsavel" || s.role === "armazem_pessoal",
+  const warehouseUsers = staffOptions.filter((s) => s.role === "armazem_responsavel");
+  const deliveryUsers = staffOptions.filter(
+    (s) => s.role === "armazem_responsavel" || s.role === "vendedor",
   );
-  const deliveryUsers = staffOptions.filter((s) => s.role === "entrega" || s.role === "vendedor");
 
   const timeline = meta.timeline ?? [];
   const exceptions = meta.exceptions ?? [];
@@ -532,13 +528,13 @@ export function OrderWorkflowTimeline({
 
                   {nextStage.id === "saiu_entrega" && deliveryUsers.length > 0 && (
                     <label className="block text-[11px] font-semibold text-app-text">
-                      Atribuir à Equipa de Entrega
+                      Atribuir ao Armazenista / Entrega
                       <select
                         value={deliveryAssigneeId}
                         onChange={(e) => setDeliveryAssigneeId(e.target.value)}
                         className="app-select mt-1 h-9 w-full max-w-xs text-xs"
                       >
-                        <option value="">Qualquer membro da equipa de entrega</option>
+                        <option value="">Qualquer armazenista</option>
                         {deliveryUsers.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.username} ({operationalRoleLabel(u.role)})

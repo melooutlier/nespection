@@ -6,15 +6,18 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const ALLOWED_OPERATIONAL_ROLES = new Set([
-  "vendedor",
-  "armazem_responsavel",
-  "armazem_pessoal",
-  "entrega",
-]);
+const ALLOWED_OPERATIONAL_ROLES = new Set(["vendedor", "armazem_responsavel"]);
 
 function normalizeOperationalRole(value: unknown, isAdmin: boolean): string {
-  if (isAdmin) return "admin";
+  if (isAdmin || value === "admin") return "admin";
+  if (
+    value === "armazem_responsavel" ||
+    value === "armazem_pessoal" ||
+    value === "entrega" ||
+    value === "armazenista"
+  ) {
+    return "armazem_responsavel";
+  }
   if (typeof value === "string" && ALLOWED_OPERATIONAL_ROLES.has(value)) {
     return value;
   }

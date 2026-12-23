@@ -9,6 +9,7 @@ type MockUser = {
   password: string;
   username: string;
   isAdmin: boolean;
+  operationalRole?: "admin" | "vendedor" | "armazem_responsavel";
   active: boolean;
   createdAt: string;
 };
@@ -74,25 +75,57 @@ function createSeedState(): MockDbState {
     p4: "50000000-0000-4000-8000-000000000004",
     p5: "50000000-0000-4000-8000-000000000005",
   };
-  const operatorId = "60000000-0000-4000-8000-000000000002";
+  const adminId = "60000000-0000-4000-8000-000000000001";
+  const vendedorId = "60000000-0000-4000-8000-000000000002";
+  const armazenistaId = "60000000-0000-4000-8000-000000000003";
   const routeId = "70000000-0000-4000-8000-000000000001";
   const orderId = "80000000-0000-4000-8000-000000000001";
 
   return {
     users: [
       {
-        id: operatorId,
-        email: `${operatorId}@users.maxi.local`,
-        password: "operador1234",
-        username: "operador",
+        id: adminId,
+        email: `${adminId}@users.maxi.local`,
+        password: "admin1234",
+        username: "admin",
+        isAdmin: true,
+        operationalRole: "admin",
+        active: true,
+        createdAt: created,
+      },
+      {
+        id: vendedorId,
+        email: `${vendedorId}@users.maxi.local`,
+        password: "vendedor1234",
+        username: "vendedor",
         isAdmin: false,
+        operationalRole: "vendedor",
+        active: true,
+        createdAt: created,
+      },
+      {
+        id: armazenistaId,
+        email: `${armazenistaId}@users.maxi.local`,
+        password: "armazenista1234",
+        username: "armazenista",
+        isAdmin: false,
+        operationalRole: "armazem_responsavel",
         active: true,
         createdAt: created,
       },
     ],
     tables: {
-      user_profiles: [{ user_id: operatorId, username: "operador", created_at: created }],
-      user_roles: [{ id: makeUuid(), user_id: operatorId, role: "staff" }],
+      user_profiles: [
+        { user_id: adminId, username: "admin", created_at: created },
+        { user_id: vendedorId, username: "vendedor", created_at: created },
+        { user_id: armazenistaId, username: "armazenista", created_at: created },
+      ],
+      user_roles: [
+        { id: makeUuid(), user_id: adminId, role: "staff" },
+        { id: makeUuid(), user_id: adminId, role: "admin" },
+        { id: makeUuid(), user_id: vendedorId, role: "staff" },
+        { id: makeUuid(), user_id: armazenistaId, role: "staff" },
+      ],
       zones: [
         { id: zoneIds.sommerschield, area: "Maputo Cidade", name: "Sommerschield", active: true, created_at: created },
         { id: zoneIds.polana, area: "Maputo Cidade", name: "Polana", active: true, created_at: created },
@@ -239,8 +272,8 @@ function createSeedState(): MockDbState {
       daily_routes: [
         {
           id: routeId,
-          assigned_user_id: operatorId,
-          created_by: operatorId,
+          assigned_user_id: vendedorId,
+          created_by: adminId,
           route_date: todayIsoDate(),
           notes: "Rota inicial de demonstração em Maputo.",
           created_at: created,
@@ -277,7 +310,7 @@ function createSeedState(): MockDbState {
         {
           id: orderId,
           company_id: companyIds.vip,
-          created_by: operatorId,
+          created_by: vendedorId,
           status: "submitted",
           route_visit_id: null,
           notes: "Encomenda de reposição semanal.",
@@ -317,19 +350,126 @@ function createSeedState(): MockDbState {
 
 const g = globalThis as Record<string, unknown>;
 
+function normalizeMockRole(
+  value: unknown,
+  isAdmin: boolean,
+): "admin" | "vendedor" | "armazem_responsavel" {
+  if (isAdmin || value === "admin") return "admin";
+  if (
+    value === "armazem_responsavel" ||
+    value === "armazem_pessoal" ||
+    value === "entrega" ||
+    value === "armazenista"
+  ) {
+    return "armazem_responsavel";
+  }
+  return "vendedor";
+}
+
+function ensureDefaultThreeLogins(state: MockDbState): boolean {
+  let changed = false;
+  const created = nowIso();
+  const defaults: MockUser[] = [
+    {
+      id: "60000000-0000-4000-8000-000000000001",
+      email: "60000000-0000-4000-8000-000000000001@users.maxi.local",
+      password: "admin1234",
+      username: "admin",
+      isAdmin: true,
+      operationalRole: "admin",
+      active: true,
+      createdAt: created,
+    },
+    {
+      id: "60000000-0000-4000-8000-000000000002",
+      email: "60000000-0000-4000-8000-000000000002@users.maxi.local",
+      password: "vendedor1234",
+      username: "vendedor",
+      isAdmin: false,
+      operationalRole: "vendedor",
+      active: true,
+      createdAt: created,
+    },
+    {
+      id: "60000000-0000-4000-8000-000000000003",
+      email: "60000000-0000-4000-8000-000000000003@users.maxi.local",
+      password: "armazenista1234",
+      username: "armazenista",
+      isAdmin: false,
+      operationalRole: "armazem_responsavel",
+      active: true,
+      createdAt: created,
+    },
+  ];
+  const nextUsers = state.users.filter((u) => u.username !== "operador");
+  if (nextUsers.length !== state.users.length) {
+    state.users = nextUsers;
+    changed = true;
+  }
+  for (const def of defaults) {
+    const existing = state.users.find((u) => u.username === def.username);
+    if (!existing) {
+      state.users.push(def);
+      changed = true;
+    } else {
+      const normalized = normalizeMockRole(existing.operationalRole ?? def.operationalRole, def.isAdmin);
+      if (existing.operationalRole !== normalized || existing.isAdmin !== def.isAdmin) {
+        existing.operationalRole = normalized;
+        existing.isAdmin = def.isAdmin;
+        changed = true;
+      }
+    }
+  }
+  const activeUserIds = new Set(state.users.map((u) => u.id));
+  const profiles = (state.tables["user_profiles"] ?? []).filter((p) =>
+    activeUserIds.has(String(p["user_id"])),
+  );
+  for (const u of state.users) {
+    if (!profiles.some((p) => p["user_id"] === u.id)) {
+      profiles.push({ user_id: u.id, username: u.username, created_at: u.createdAt });
+      changed = true;
+    }
+  }
+  state.tables["user_profiles"] = profiles;
+  const roles = (state.tables["user_roles"] ?? []).filter((r) =>
+    activeUserIds.has(String(r["user_id"])),
+  );
+  for (const u of state.users) {
+    if (!roles.some((r) => r["user_id"] === u.id && r["role"] === "staff")) {
+      roles.push({ id: makeUuid(), user_id: u.id, role: "staff" });
+      changed = true;
+    }
+    if (u.isAdmin && !roles.some((r) => r["user_id"] === u.id && r["role"] === "admin")) {
+      roles.push({ id: makeUuid(), user_id: u.id, role: "admin" });
+      changed = true;
+    }
+  }
+  state.tables["user_roles"] = roles;
+  return changed;
+}
+
 function loadState(): MockDbState {
   if (typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        return JSON.parse(raw) as MockDbState;
+        const parsed = JSON.parse(raw) as MockDbState;
+        if (ensureDefaultThreeLogins(parsed)) {
+          saveState(parsed);
+        }
+        return parsed;
       }
     } catch {
       // ignore storage read error
     }
   }
   const existing = g["__nespectionMockState__"] as MockDbState | undefined;
-  if (existing) return existing;
+  if (existing) {
+    if (ensureDefaultThreeLogins(existing)) {
+      saveState(existing);
+    }
+    return existing;
+  }
   const seeded = createSeedState();
   g["__nespectionMockState__"] = seeded;
   saveState(seeded);
@@ -352,6 +492,7 @@ export type MockJwtPayload = {
   username: string;
   email: string;
   isAdmin: boolean;
+  operationalRole?: "admin" | "vendedor" | "armazem_responsavel";
 };
 
 function encodeBase64Url(input: string): string {
@@ -426,11 +567,12 @@ function setStoredSession(session: { access_token: string; refresh_token: string
 }
 
 function toSupabaseUser(payload: MockJwtPayload) {
+  const operationalRole = normalizeMockRole(payload.operationalRole, payload.isAdmin);
   return {
     id: payload.sub,
     email: payload.email,
     user_metadata: { username: payload.username, display_name: payload.username },
-    app_metadata: { provider: "email" },
+    app_metadata: { provider: "email", operational_role: operationalRole },
     aud: "authenticated",
     created_at: nowIso(),
   };
@@ -635,6 +777,7 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
         username: u.username,
         createdAt: u.createdAt,
         isAdmin: u.isAdmin,
+        operationalRole: normalizeMockRole(u.operationalRole, u.isAdmin),
         active: u.active,
       }))
       .sort((a, b) => a.username.localeCompare(b.username));
@@ -645,6 +788,7 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
     const username = String(body["username"] ?? "");
     const password = String(body["password"] ?? "");
     const isAdmin = body["isAdmin"] === true;
+    const operationalRole = normalizeMockRole(body["operationalRole"], isAdmin);
     if (state.users.some((u) => u.username === username)) {
       return { data: null, error: { message: "Nome de utilizador já existe." } };
     }
@@ -656,6 +800,7 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
       password,
       username,
       isAdmin,
+      operationalRole,
       active: true,
       createdAt,
     };
@@ -665,7 +810,7 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
     if (isAdmin) roles.push({ id: makeUuid(), user_id: id, role: "admin" });
     state.tables["user_roles"] = roles;
     saveState(state);
-    return { data: { user: { id, username, isAdmin, active: true } }, error: null };
+    return { data: { user: { id, username, isAdmin, operationalRole, active: true } }, error: null };
   }
 
   if (action === "update") {
@@ -676,7 +821,11 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
     const idx = state.users.findIndex((u) => u.id === userId);
     if (idx === -1) return { data: null, error: { message: "Conta não encontrada." } };
     const existing = state.users[idx]!;
-    state.users[idx] = { ...existing, username, isAdmin, active };
+    const operationalRole = normalizeMockRole(
+      body["operationalRole"] ?? existing.operationalRole,
+      isAdmin,
+    );
+    state.users[idx] = { ...existing, username, isAdmin, operationalRole, active };
     state.tables["user_profiles"] = (state.tables["user_profiles"] ?? []).map((p) =>
       p["user_id"] === userId ? { ...p, username } : p,
     );
@@ -685,7 +834,7 @@ function handleManageUsers(body: Record<string, unknown>, currentUserId?: string
     if (isAdmin) otherRoles.push({ id: makeUuid(), user_id: userId, role: "admin" });
     state.tables["user_roles"] = otherRoles;
     saveState(state);
-    return { data: { user: { id: userId, username, isAdmin, active } }, error: null };
+    return { data: { user: { id: userId, username, isAdmin, operationalRole, active } }, error: null };
   }
 
   if (action === "delete") {
@@ -757,14 +906,16 @@ export function createMockSupabaseClient(explicitUser?: MockJwtPayload): Supabas
         const state = loadState();
         const user = state.users.find((u) => u.email === email && u.password === password && u.active);
         if (!user) return { data: { user: null, session: null }, error: { message: "Invalid credentials" } };
-        const token = createMockJwt({ sub: user.id, username: user.username, email: user.email, isAdmin: user.isAdmin });
-        const session = { access_token: token, refresh_token: `refresh_${user.id}`, user: toSupabaseUser({ sub: user.id, username: user.username, email: user.email, isAdmin: user.isAdmin }) };
+        const operationalRole = normalizeMockRole(user.operationalRole, user.isAdmin);
+        const token = createMockJwt({ sub: user.id, username: user.username, email: user.email, isAdmin: user.isAdmin, operationalRole });
+        const session = { access_token: token, refresh_token: `refresh_${user.id}`, user: toSupabaseUser({ sub: user.id, username: user.username, email: user.email, isAdmin: user.isAdmin, operationalRole }) };
         return { data: { user: session.user, session }, error: null };
       },
       admin: {
         async getUserById(id: string) {
           const user = loadState().users.find((u) => u.id === id);
           if (!user) return { data: { user: null }, error: { message: "Not found" } };
+          const operationalRole = normalizeMockRole(user.operationalRole, user.isAdmin);
           return {
             data: {
               user: {
@@ -772,6 +923,7 @@ export function createMockSupabaseClient(explicitUser?: MockJwtPayload): Supabas
                 email: user.email,
                 banned_until: user.active ? null : "2099-01-01T00:00:00Z",
                 user_metadata: { username: user.username, display_name: user.username },
+                app_metadata: { provider: "email", operational_role: operationalRole },
               },
             },
             error: null,

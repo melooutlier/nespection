@@ -17,7 +17,6 @@ import {
   getNextStage,
   getStageDef,
   getStockVisibility,
-  isDeliveryRole,
   operationalRoleLabel,
   parseOrderMetaNote,
   resolveOrderStage,
@@ -68,10 +67,7 @@ export function WarehouseStockLogsPanel({
   onSaveStock,
   onBackHome,
 }: WarehouseStockLogsPanelProps) {
-  const isDelivery = isDeliveryRole(currentRole);
-  const [tab, setTab] = useState<"warehouse" | "delivery" | "stock" | "logs">(
-    isDelivery ? "delivery" : "warehouse",
-  );
+  const [tab, setTab] = useState<"warehouse" | "delivery" | "stock" | "logs">("warehouse");
   const [stockSearch, setStockSearch] = useState("");
   const [logSearch, setLogSearch] = useState("");
   const [logRoleFilter, setLogRoleFilter] = useState("all");
@@ -109,16 +105,10 @@ export function WarehouseStockLogsPanel({
         if (order.status === "draft") return false;
         const stage = resolveOrderStage(order.status, order.notes);
         if (stage !== "saiu_entrega" && stage !== "concluido") return false;
-        if (!isAdmin && isDelivery) {
-          const { meta } = parseOrderMetaNote(order.notes);
-          if (meta.assignedDeliveryUserId && meta.assignedDeliveryUserId !== currentUserId) {
-            return false;
-          }
-        }
         return true;
       })
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  }, [orders, isAdmin, isDelivery, currentUserId]);
+  }, [orders]);
 
   const filteredProducts = useMemo(() => {
     const q = stockSearch.trim().toLocaleLowerCase("pt-MZ");
@@ -139,8 +129,8 @@ export function WarehouseStockLogsPanel({
     });
   }, [auditLogs, logSearch, logRoleFilter]);
 
-  const canSeeWarehouseQueue = isAdmin || !isDelivery;
-  const canSeeDeliveryQueue = isAdmin || isDelivery || currentRole === "armazem_responsavel";
+  const canSeeWarehouseQueue = isAdmin || currentRole === "armazem_responsavel";
+  const canSeeDeliveryQueue = isAdmin || currentRole === "armazem_responsavel";
   const canManageStock = isAdmin || currentRole === "armazem_responsavel";
 
   return (
@@ -158,12 +148,10 @@ export function WarehouseStockLogsPanel({
             </button>
           )}
           <h2 className="text-2xl font-bold tracking-tight text-app-text">
-            {isDelivery ? "Entregas Atribuídas" : "Armazém, Stock & Logs"}
+            Armazém, Stock & Logs
           </h2>
           <p className="mt-0.5 text-sm text-app-muted">
-            {isDelivery
-              ? "Consulte as encomendas em rota e confirme a entrega ao cliente (etapa 09)."
-              : "Gestão da fila de preparação do armazém, expedição, controlo de stock e registo de atividades por utilizador."}
+            Gestão da fila de preparação do armazém, expedição, entregas (05–09), controlo de stock e registo de atividades por utilizador.
           </p>
         </div>
 
@@ -528,9 +516,7 @@ export function WarehouseStockLogsPanel({
               <option value="all">Todos os perfis</option>
               <option value="admin">Administrador</option>
               <option value="vendedor">Vendedor</option>
-              <option value="armazem_responsavel">Responsável do Armazém</option>
-              <option value="armazem_pessoal">Pessoal do Armazém</option>
-              <option value="entrega">Equipa de Entrega</option>
+              <option value="armazem_responsavel">Armazenista</option>
             </select>
           </div>
 
