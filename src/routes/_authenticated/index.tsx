@@ -256,6 +256,7 @@ function Workspace() {
   const [showProductForm, setShowProductForm] = useState(false);
   const [showBrandForm, setShowBrandForm] = useState(false);
   const [showCategoryForm, setShowCategoryForm] = useState(false);
+  const [showRoleGuide, setShowRoleGuide] = useState(false);
   const [language, setLanguage] = useState<"pt" | "en">(() =>
     typeof window !== "undefined" && window.localStorage.getItem("nespection-language") === "en"
       ? "en"
@@ -3055,14 +3056,14 @@ function Workspace() {
   const nav: { id: Page; label: string; icon: typeof Package }[] = isAdmin
     ? [
         { id: "dashboard", label: "Dashboard", icon: Home },
+        { id: "calendar", label: "Calendário", icon: CalendarDays },
+        { id: "orders", label: "Encomendas", icon: ClipboardList },
+        { id: "operations", label: "Armazém & Logs", icon: Warehouse },
+        { id: "routes", label: "Rotas", icon: RouteIcon },
+        { id: "history", label: "Relatórios", icon: BarChart3 },
         { id: "catalog", label: "Catálogo", icon: Package },
         { id: "companies", label: "Clientes", icon: Users },
         { id: "zones", label: "Zonas", icon: Building2 },
-        { id: "routes", label: "Rotas", icon: RouteIcon },
-        { id: "orders", label: "Encomendas", icon: ClipboardList },
-        { id: "calendar", label: "Calendário", icon: CalendarDays },
-        { id: "operations", label: "Armazém & Logs", icon: Warehouse },
-        { id: "history", label: "Relatórios de Encomendas", icon: BarChart3 },
         { id: "users", label: "Utilizadores", icon: UserRound },
       ]
     : isWarehouseRole(currentOperationalRole)
@@ -3121,6 +3122,91 @@ function Workspace() {
   const pendingVisits = routeVisits.filter(
     (visit) => visit.status === "planned" || visit.status === "in_progress",
   );
+  const nonDraftOrders = orders.filter((order) => order.status !== "draft");
+  const ordersAwaitingAdminCount = nonDraftOrders.filter((order) => {
+    const stage = resolveOrderStage(order.status, order.notes);
+    const { meta } = parseOrderMetaNote(order.notes);
+    return (
+      stage === "pendente_aprovacao" ||
+      stage === "iniciado" ||
+      stage === "pendente_primavera" ||
+      (stage === "faturado" && !meta.sentToWarehouseAt)
+    );
+  }).length;
+  const warehouseActiveCount = nonDraftOrders.filter((order) => {
+    const stage = resolveOrderStage(order.status, order.notes);
+    const { meta } = parseOrderMetaNote(order.notes);
+    if (stage === "faturado") return Boolean(meta.sentToWarehouseAt);
+    return stage === "recebido_armazem" || stage === "em_preparacao" || stage === "pronto_entrega";
+  }).length;
+  const deliveryReadyCount = nonDraftOrders.filter(
+    (order) => resolveOrderStage(order.status, order.notes) === "saiu_entrega",
+  ).length;
+  const lowStockCount = products.filter((product) => {
+    if (!product.active) return false;
+    const rec = stockMap[product.id];
+    return rec ? rec.quantity <= rec.lowThreshold : false;
+  }).length;
+  const navGroups: { title: string; items: { id: Page; label: string; icon: typeof Package; count?: number }[] }[] = [
+    {
+      title: "Visão geral",
+      items: [
+        { id: "dashboard", label: "Dashboard", icon: Home },
+        { id: "calendar", label: "Calendário", icon: CalendarDays },
+      ],
+    },
+    {
+      title: "Operações",
+      items: [
+        { id: "orders", label: "Encomendas", icon: ClipboardList },
+        {
+          id: "operations",
+          label: "Armazém & Logs",
+          icon: Warehouse,
+          ...(warehouseActiveCount + deliveryReadyCount > 0
+            ? { count: warehouseActiveCount + deliveryReadyCount }
+            : {}),
+        },
+        { id: "routes", label: "Rotas", icon: RouteIcon },
+        {
+          id: "history",
+          label: "Relatórios",
+          icon: BarChart3,
+          ...(ordersAwaitingAdminCount > 0 ? { count: ordersAwaitingAdminCount } : {}),
+        },
+      ],
+    },
+    {
+      title: "Comercial",
+      items: [
+        { id: "catalog", label: "Catálogo", icon: Package },
+        { id: "companies", label: "Clientes", icon: Users },
+        { id: "zones", label: "Zonas", icon: Building2 },
+      ],
+    },
+    {
+      title: "Administração",
+      items: [{ id: "users", label: "Utilizadores", icon: UserRound }],
+    },
+  ];
+  const pageBreadcrumb: Record<Page, { group: string; label: string }> = {
+    home: { group: "Início", label: "Resumo" },
+    dashboard: { group: "Visão geral", label: "Dashboard" },
+    calendar: { group: "Visão geral", label: "Calendário" },
+    orders: { group: "Operações", label: "Encomendas" },
+    operations: { group: "Operações", label: isAdmin ? "Armazém & Logs" : "Armazém" },
+    routes: { group: "Operações", label: "Rotas" },
+    client: { group: "Operações", label: "Detalhe da visita" },
+    history: { group: "Operações", label: "Relatórios" },
+    catalog: { group: "Comercial", label: "Catálogo" },
+    products: { group: "Comercial / Catálogo", label: "Produtos" },
+    brands: { group: "Comercial / Catálogo", label: "Marcas" },
+    categories: { group: "Comercial / Catálogo", label: "Categorias" },
+    companies: { group: "Comercial", label: "Clientes" },
+    zones: { group: "Comercial", label: "Zonas" },
+    users: { group: "Administração", label: "Utilizadores" },
+  };
+  const activeCrumb = pageBreadcrumb[page] ?? { group: "NESPECTION", label: "" };
 
   if (loading)
     return (
@@ -3164,76 +3250,125 @@ function Workspace() {
                   <X className="size-4" />
                 </button>
               </div>
-              <nav aria-label="Menu principal" className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3">
-                {nav.map((item) => {
-                  const Icon = item.icon;
-                  if (item.id === "catalog")
-                    return (
-                      <div key={item.id}>
-                        <button
-                          onClick={() => setCatalogExpanded((value) => !value)}
-                          aria-expanded={catalogExpanded}
-                          className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20" : "hover:bg-app-nav-hover"}`}
-                        >
-                          <Icon className="size-[18px] shrink-0" />
-                          <span className="flex-1">{t("Catálogo")}</span>
-                          <ChevronDown className={`size-4 shrink-0 transition-transform ${catalogExpanded ? "rotate-180" : ""}`} />
-                        </button>
-                        {catalogExpanded && (
-                          <div className="space-y-1 py-1">
-                            {[
-                              { id: "products" as Page, label: "Produtos" },
-                              { id: "brands" as Page, label: "Marcas" },
-                              { id: "categories" as Page, label: "Categorias" },
-                            ].map((child) => (
-                              <button
-                                key={child.id}
-                                onClick={() => navigatePage(child.id)}
-                                className={`min-h-10 w-full rounded-lg pl-11 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/30 font-semibold" : "hover:bg-app-nav-hover"}`}
-                              >
-                                {t(child.label)}
-                              </button>
-                            ))}
+              <nav aria-label="Menu principal" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+                {navGroups.map((group) => (
+                  <div key={group.title} className="space-y-1">
+                    <p className="px-3 pb-1 text-[11px] font-medium tracking-wide text-app-nav-foreground/50">
+                      {group.title}
+                    </p>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      if (item.id === "catalog")
+                        return (
+                          <div key={item.id}>
+                            <button
+                              onClick={() => setCatalogExpanded((value) => !value)}
+                              aria-expanded={catalogExpanded}
+                              className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20 text-app-nav-foreground" : "text-app-nav-foreground/85 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                            >
+                              <Icon className="size-4 shrink-0" />
+                              <span className="flex-1 whitespace-nowrap">{t("Catálogo")}</span>
+                              <ChevronDown className={`size-3.5 shrink-0 transition-transform ${catalogExpanded ? "rotate-180" : ""}`} />
+                            </button>
+                            {catalogExpanded && (
+                              <div className="mt-0.5 space-y-0.5 py-0.5">
+                                {[
+                                  { id: "products" as Page, label: "Produtos" },
+                                  { id: "brands" as Page, label: "Marcas" },
+                                  { id: "categories" as Page, label: "Categorias" },
+                                ].map((child) => (
+                                  <button
+                                    key={child.id}
+                                    onClick={() => navigatePage(child.id)}
+                                    className={`min-h-9 w-full rounded-lg pl-9 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/25 font-semibold text-app-nav-foreground" : "text-app-nav-foreground/75 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                                  >
+                                    {t(child.label)}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => navigatePage(item.id)}
-                      className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] font-medium transition ${page === item.id || (page === "client" && item.id === "routes") ? "bg-linear-to-r from-app-accent to-success text-app-active-foreground shadow-xs" : "hover:bg-app-nav-hover"}`}
-                    >
-                      <Icon className="size-[18px] shrink-0" />
-                      <span className="min-w-0 leading-4">{t(item.label)}</span>
-                    </button>
-                  );
-                })}
+                        );
+                      const isActive = page === item.id || (page === "client" && item.id === "routes");
+                      return (
+                        <button
+                          key={item.id}
+                          onClick={() => navigatePage(item.id)}
+                          className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13px] font-medium transition ${isActive ? "bg-app-accent text-app-active-foreground shadow-xs" : "text-app-nav-foreground/85 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                        >
+                          <Icon className="size-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{t(item.label)}</span>
+                          {item.count ? (
+                            <span
+                              className={`text-[11px] font-semibold tabular-nums ${isActive ? "text-app-active-foreground/90" : "text-app-nav-foreground/60"}`}
+                            >
+                              {item.count}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
               </nav>
+              <div className="shrink-0 border-t border-white/10 p-3">
+                <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-app-nav-foreground">
+                      {username}
+                    </p>
+                    <p className="truncate text-[11px] text-app-nav-foreground/60">
+                      {operationalRoleLabel(currentOperationalRole)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    aria-label={t("Sair")}
+                    title={t("Sair")}
+                    className="grid size-8 shrink-0 place-items-center rounded-lg text-app-nav-foreground/70 transition hover:bg-app-nav-hover hover:text-app-nav-foreground"
+                  >
+                    <LogOut className="size-4" />
+                  </button>
+                </div>
+              </div>
             </aside>
           )}
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
-              {isAdmin ? (
-                <button
-                  aria-label="Alternar menu"
-                  onClick={() => setSidebarOpen((value) => !value)}
-                  className="grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
-                >
-                  <Menu className="size-[18px]" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => navigatePage("home")}
-                  className="flex items-center gap-2.5 rounded-lg px-1 py-1 text-left transition hover:bg-muted/60"
-                >
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
-                    <Package className="size-4" strokeWidth={2} />
-                  </span>
-                  <span className="font-display text-sm font-bold tracking-tight text-app-text">NESPECTION</span>
-                </button>
-              )}
+            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between gap-4 border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-3">
+                {isAdmin ? (
+                  <button
+                    aria-label="Alternar menu"
+                    onClick={() => setSidebarOpen((value) => !value)}
+                    className="grid size-9 shrink-0 place-items-center rounded-lg text-app-text transition hover:bg-muted"
+                  >
+                    <Menu className="size-[18px]" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigatePage("home")}
+                    className="flex shrink-0 items-center gap-2.5 rounded-lg px-1 py-1 text-left transition hover:bg-muted/60"
+                  >
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-green text-brand-green-foreground shadow-sm">
+                      <Package className="size-4" strokeWidth={2} />
+                    </span>
+                    <span className="font-display text-sm font-bold tracking-tight text-app-text whitespace-nowrap">
+                      NESPECTION
+                    </span>
+                  </button>
+                )}
+                {activeCrumb.label && (
+                  <div className="hidden min-w-0 items-center gap-1.5 text-xs text-app-muted sm:flex">
+                    <span className="truncate whitespace-nowrap">{activeCrumb.group}</span>
+                    <span aria-hidden="true">/</span>
+                    <span className="truncate whitespace-nowrap font-semibold text-app-text">
+                      {t(activeCrumb.label)}
+                    </span>
+                  </div>
+                )}
+              </div>
               <div className="relative flex items-center gap-3 sm:gap-5">
                 <button
                   aria-label="Notificações"
@@ -3268,7 +3403,10 @@ function Workspace() {
                 </button>
                 {profileOpen && (
                   <div className="app-card absolute right-0 top-11 z-50 w-56 p-3 shadow-lg">
-                    <p className="mb-3 truncate text-sm font-semibold">{username}</p>
+                    <p className="truncate text-sm font-semibold">{username}</p>
+                    <p className="mb-3 text-xs text-app-muted">
+                      {operationalRoleLabel(currentOperationalRole)}
+                    </p>
                     <label className="flex items-center justify-between text-xs text-app-muted">
                       Idioma
                       <select
@@ -3315,97 +3453,142 @@ function Workspace() {
               <section className="min-w-0">
                 {page === "home" &&
                   (!isAdmin ? (
-                    <div className="flex min-h-[calc(100dvh-10rem)] flex-col items-center justify-center py-6">
-                      <div className="mb-8 text-center">
+                    <div className="mx-auto max-w-5xl space-y-6 py-4 sm:py-8">
+                      <div>
                         <h2 className="text-2xl font-bold tracking-tight text-app-text sm:text-3xl">
                           {t("Bem-vindo ao NESPECTION")}, {username}
                         </h2>
-                        <p className="mt-1.5 text-sm text-app-muted">
-                          Seleccione uma opção para continuar.
+                        <p className="mt-1 text-sm text-app-muted">
+                          {isWarehouseRole(currentOperationalRole)
+                            ? "Resumo do setor de armazém e atalhos rápidos."
+                            : "Resumo do seu dia comercial e atalhos rápidos."}
                         </p>
                       </div>
-                      <div
-                        className={`grid w-full max-w-5xl grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 ${
-                          isOperationsRole(currentOperationalRole)
-                            ? "lg:grid-cols-3"
-                            : "lg:grid-cols-4"
-                        }`}
-                      >
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         {(isWarehouseRole(currentOperationalRole)
                           ? [
                               {
-                                id: "operations" as Page,
-                                title: "Armazém",
+                                label: "Em fila no armazém",
+                                value: warehouseActiveCount,
+                                hint: "Etapas 04 a 07",
+                              },
+                              {
+                                label: "Prontas para entrega",
+                                value: deliveryReadyCount,
+                                hint: "Etapa 08",
+                              },
+                              {
+                                label: "Stock baixo ou esgotado",
+                                value: lowStockCount,
+                                hint: "Produtos ativos",
+                              },
+                            ]
+                          : [
+                              {
+                                label: "Visitas pendentes",
+                                value: pendingVisits.length,
+                                hint: "Rotas em aberto",
+                              },
+                              {
+                                label: "Encomendas em curso",
+                                value: visibleOrders.filter((o) => o.status === "submitted").length,
+                                hint: "A acompanhar",
+                              },
+                              {
+                                label: "Concluídas",
+                                value: visibleOrders.filter((o) => o.status === "completed").length,
+                                hint: "Total histórico",
+                              },
+                            ]
+                        ).map((stat) => (
+                          <div key={stat.label} className="app-card px-5 py-4">
+                            <p className="text-xs font-medium text-app-muted">{stat.label}</p>
+                            <p className="mt-1.5 text-2xl font-bold text-app-text tabular-nums">
+                              {stat.value}
+                            </p>
+                            <p className="mt-0.5 text-xs text-app-muted">{stat.hint}</p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <h3 className="text-sm font-semibold text-app-text">Áreas de trabalho</h3>
+                        <div
+                          className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+                            isOperationsRole(currentOperationalRole)
+                              ? "lg:grid-cols-3"
+                              : "lg:grid-cols-4"
+                          }`}
+                        >
+                          {(isWarehouseRole(currentOperationalRole)
+                            ? [
+                                {
+                                  id: "operations" as Page,
+                                  title: "Armazém",
                                   subtitle: "Receção, preparação e stock",
                                   icon: Warehouse,
-                                  iconWrap: "bg-emerald-50 text-emerald-700",
                                 },
                                 {
                                   id: "calendar" as Page,
                                   title: "Calendário",
                                   subtitle: "Encomendas e datas previstas",
                                   icon: CalendarDays,
-                                  iconWrap: "bg-sky-50 text-sky-700",
                                 },
                                 {
                                   id: "history" as Page,
                                   title: "Relatórios",
                                   subtitle: "Consultar encomendas do setor",
                                   icon: BarChart3,
-                                  iconWrap: "bg-app-orange/15 text-warning-foreground",
                                 },
                               ]
                             : [
                                 {
                                   id: "orders" as Page,
                                   title: "Iniciar encomenda",
-                                  subtitle: "Nova empresa ou pedido rápido",
+                                  subtitle: "Novo pedido para cliente",
                                   icon: ClipboardList,
-                                  iconWrap: "bg-app-accent/15 text-success",
                                 },
                                 {
                                   id: "routes" as Page,
                                   title: "Rotas",
-                                  subtitle: "Ver paragens e visitas do dia",
+                                  subtitle: "Paragens e visitas do dia",
                                   icon: RouteIcon,
-                                  iconWrap: "bg-app-blue/10 text-app-blue",
                                 },
                                 {
                                   id: "calendar" as Page,
                                   title: "Calendário",
                                   subtitle: "Encomendas, entregas e visitas",
                                   icon: CalendarDays,
-                                  iconWrap: "bg-sky-50 text-sky-700",
                                 },
                                 {
                                   id: "history" as Page,
                                   title: "Relatórios",
-                                  subtitle: "Consultar e exportar encomendas",
+                                  subtitle: "Consultar e exportar pedidos",
                                   icon: BarChart3,
-                                  iconWrap: "bg-app-orange/15 text-warning-foreground",
                                 },
                               ]
-                        ).map((card) => {
-                          const CardIcon = card.icon;
-                          return (
-                            <button
-                              key={card.id}
-                              type="button"
-                              onClick={() => navigatePage(card.id)}
-                              className="app-card-interactive group flex min-h-44 flex-col items-center justify-center gap-3.5 p-6 text-center sm:min-h-52 sm:p-7"
-                            >
-                              <span
-                                className={`grid size-14 place-items-center rounded-2xl transition-transform duration-200 group-hover:scale-105 ${card.iconWrap}`}
+                          ).map((card) => {
+                            const CardIcon = card.icon;
+                            return (
+                              <button
+                                key={card.id}
+                                type="button"
+                                onClick={() => navigatePage(card.id)}
+                                className="app-card-interactive group flex flex-col justify-between gap-4 p-5 text-left"
                               >
-                                <CardIcon className="size-7" strokeWidth={2} />
-                              </span>
-                              <div>
-                                <h3 className="text-lg font-bold text-app-text">{card.title}</h3>
-                                <p className="mt-1 text-xs text-app-muted">{card.subtitle}</p>
-                              </div>
-                            </button>
-                          );
-                        })}
+                                <div className="flex items-center justify-between gap-2">
+                                  <CardIcon className="size-5 text-success" strokeWidth={2} />
+                                  <ChevronRight className="size-4 text-app-muted transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-app-text" />
+                                </div>
+                                <div>
+                                  <h4 className="text-base font-bold text-app-text">{card.title}</h4>
+                                  <p className="mt-0.5 text-xs text-app-muted">{card.subtitle}</p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -3485,12 +3668,12 @@ function Workspace() {
                     const visitPercent = routeVisits.length
                       ? Math.round((completedVisits / routeVisits.length) * 100)
                       : 0;
-                    const recentOrders = filterOrders(visibleOrders, { date: orderDay() })
+                    const recentOrders = [...nonDraftOrders]
                       .sort(
                         (a, b) =>
                           new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
                       )
-                      .slice(0, 5);
+                      .slice(0, 6);
                     const formatOrderTime = (value: string) => {
                       const date = new Date(value);
                       const today = new Date();
@@ -3508,163 +3691,276 @@ function Workspace() {
                         date.toLocaleTimeString("pt-MZ", { hour: "2-digit", minute: "2-digit" })
                       );
                     };
-                    const statusLabel = (status: string) =>
-                      status === "completed"
-                        ? "Concluída"
-                        : status === "pending"
-                          ? "Pendente"
-                          : status === "submitted"
-                            ? "Enviada"
-                            : status;
-                    const ProgressRing = ({ value }: { value: number }) => (
-                      <div
-                        className="mx-auto grid size-[88px] place-items-center rounded-full"
-                        style={{
-                          background: `conic-gradient(var(--app-accent) ${value}%, var(--app-border) 0)`,
-                        }}
-                      >
-                        <div className="grid size-[68px] place-items-center rounded-full bg-card text-xl font-extrabold tabular-nums text-app-text">
-                          {value}%
-                        </div>
-                      </div>
-                    );
+                    const openReportsFiltered = (status: string, orderDate = "") => {
+                      setActiveReportOrderId(null);
+                      setActiveReportVisitId(null);
+                      setReportPage(1);
+                      setPage("history");
+                      void navigate({
+                        search: (previous) => ({
+                          ...previous,
+                          orderDate,
+                          orderStatus: status,
+                          orderCompany: "all",
+                        }),
+                      });
+                    };
                     return (
-                      <div className="space-y-4">
-                        <div>
-                          <h2 className="text-2xl font-extrabold tracking-tight text-app-text">
-                            Dashboard
-                          </h2>
-                          <p className="text-sm text-app-muted">Visão geral da sua operação</p>
-                        </div>
-                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                          <div className="app-card flex min-h-[104px] items-center gap-3.5 border-app-blue/15 bg-linear-to-br from-app-blue/5 to-card p-4 sm:p-5">
-                            <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-blue/10 text-app-blue">
-                              <ShoppingCart className="size-6" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-app-muted">
-                                Total de Encomendas
-                              </p>
-                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
-                                {orders.length}
-                              </p>
-                              <p className="mt-2 text-[11px] text-app-muted">
-                                Últimas 10 encomendas
-                              </p>
-                            </div>
+                      <div className="space-y-6">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div>
+                            <h2 className="text-2xl font-bold tracking-tight text-app-text">
+                              Dashboard
+                            </h2>
+                            <p className="mt-0.5 text-sm text-app-muted">
+                              Visão geral e pendências da operação.
+                            </p>
                           </div>
-                          <div className="app-card flex min-h-[104px] items-center gap-3.5 p-4 sm:p-5">
-                            <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-accent/10 text-success">
-                              <MapPin className="size-6" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-app-muted">Rotas</p>
-                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
-                                {routePercent}%
-                              </p>
-                              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-                                <div
-                                  className="h-full rounded-full bg-linear-to-r from-success to-app-accent"
-                                  style={{ width: `${routePercent}%` }}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                          <div className="app-card flex min-h-[104px] items-center gap-3.5 p-4 sm:col-span-2 sm:p-5 lg:col-span-1">
-                            <div className="grid size-12 shrink-0 place-items-center rounded-full bg-app-accent/15 text-success">
-                              <ClipboardList className="size-6" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-semibold text-app-muted">Visitas</p>
-                              <p className="mt-1 text-3xl font-extrabold leading-none tabular-nums text-app-text">
-                                {visitPercent}%
-                              </p>
-                              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-                                <div
-                                  className="h-full rounded-full bg-linear-to-r from-app-lime to-app-accent"
-                                  style={{ width: `${visitPercent}%` }}
-                                />
-                              </div>
-                            </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => navigatePage("operations")}
+                              className="app-secondary-button min-h-10 gap-1.5 px-4 text-sm"
+                            >
+                              <Warehouse className="size-4" />
+                              Abrir armazém
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigatePage("orders")}
+                              className="app-button min-h-10 gap-1.5 px-4 text-sm"
+                            >
+                              <Plus className="size-4" />
+                              Nova encomenda
+                            </button>
                           </div>
                         </div>
-                        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(240px,1fr)] xl:grid-cols-[minmax(0,2.1fr)_minmax(260px,1fr)]">
+
+                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                          <button
+                            type="button"
+                            onClick={() => openReportsFiltered("submitted", "")}
+                            className="app-card-interactive px-5 py-4 text-left"
+                          >
+                            <p className="text-xs font-medium text-app-muted">
+                              Por aprovar ou enviar
+                            </p>
+                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                              {ordersAwaitingAdminCount}
+                            </p>
+                            <p className="mt-1 text-xs text-app-muted">Etapas 01 a 04</p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openReportsFiltered("all", "")}
+                            className="app-card-interactive px-5 py-4 text-left"
+                          >
+                            <p className="text-xs font-medium text-app-muted">
+                              Total de encomendas
+                            </p>
+                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                              {nonDraftOrders.length}
+                            </p>
+                            <p className="mt-1 text-xs text-app-muted">
+                              {activeCompanies.length} clientes ativos
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("routes")}
+                            className="app-card-interactive px-5 py-4 text-left"
+                          >
+                            <p className="text-xs font-medium text-app-muted">Rotas concluídas</p>
+                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                              {routePercent}%
+                            </p>
+                            <p className="mt-1 text-xs text-app-muted tabular-nums">
+                              {completedRoutes} de {routes.length} rotas
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigatePage("routes")}
+                            className="app-card-interactive px-5 py-4 text-left"
+                          >
+                            <p className="text-xs font-medium text-app-muted">
+                              Visitas concluídas
+                            </p>
+                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                              {visitPercent}%
+                            </p>
+                            <p className="mt-1 text-xs text-app-muted tabular-nums">
+                              {completedVisits} de {routeVisits.length} visitas
+                            </p>
+                          </button>
+                        </div>
+
+                        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.75fr)_minmax(280px,1fr)]">
                           <section className="app-card overflow-hidden">
-                            <div className="flex items-center justify-between border-b border-app-border px-4 py-3">
-                              <h3 className="text-sm font-extrabold text-app-text">
-                                {t("Encomendas do dia")}
+                            <div className="flex items-center justify-between border-b border-app-border px-5 py-3.5">
+                              <h3 className="text-sm font-bold text-app-text">
+                                Encomendas recentes
                               </h3>
                               <button
-                                onClick={() => setPage("history")}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-app-blue hover:text-app-blue"
+                                type="button"
+                                onClick={() => openReportsFiltered("all", "")}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-app-blue hover:underline"
                               >
                                 Ver todas <ChevronRight className="size-3.5" />
                               </button>
                             </div>
-                            <div className="divide-y divide-app-border px-3">
-                              {recentOrders.map((order, index) => {
+                            <div className="divide-y divide-app-border">
+                              {recentOrders.map((order) => {
                                 const client = companies.find(
                                   (company) => company.id === order.company_id,
                                 );
+                                const stage = resolveOrderStage(order.status, order.notes);
+                                const stageDef = getStageDef(stage);
+                                const { meta } = parseOrderMetaNote(order.notes);
                                 const complete = order.status === "completed";
                                 return (
-                                  <div
+                                  <button
                                     key={order.id}
-                                    className="flex min-w-0 items-center gap-2.5 py-2.5"
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveReportVisitId(null);
+                                      setActiveReportOrderId(order.id);
+                                      setPage("history");
+                                    }}
+                                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/35"
                                   >
-                                    <div
-                                      className={`grid size-8 shrink-0 place-items-center rounded-lg ${complete ? "bg-app-blue/5 text-app-blue" : "bg-app-orange/10 text-app-orange"}`}
-                                    >
-                                      <ShoppingCart className="size-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                      <p className="truncate text-xs font-bold text-app-text">
-                                        #ENQ-{String(orders.length - index).padStart(5, "0")}
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-semibold text-app-text">
+                                        <span className="tabular-nums">
+                                          {getGlobalOrderDisplayId(order)}
+                                        </span>
+                                        <span aria-hidden="true" className="mx-1.5 text-app-muted">
+                                          ·
+                                        </span>
+                                        <span>
+                                          {client?.short_name || client?.name || "Cliente"}
+                                        </span>
                                       </p>
-                                      <p className="truncate text-[10px] text-app-muted">
-                                        Cliente: {client?.short_name || client?.name || "Cliente"}
+                                      <p className="mt-0.5 truncate text-xs text-app-muted tabular-nums">
+                                        {formatOrderTime(order.created_at)}
+                                        {meta.invoiceNumber ? ` · ${meta.invoiceNumber}` : ""}
                                       </p>
                                     </div>
-                                    <span className="hidden shrink-0 text-[10px] text-app-muted sm:block">
-                                      {formatOrderTime(order.created_at)}
-                                    </span>
-                                    <span
-                                      className={`shrink-0 rounded-full px-2.5 py-1 text-[9px] font-bold ${complete ? "bg-app-accent/15 text-success" : order.status === "pending" ? "bg-app-orange/15 text-warning-foreground" : "bg-muted text-app-muted"}`}
-                                    >
-                                      {statusLabel(order.status)}
-                                    </span>
-                                  </div>
+                                    <div className="flex shrink-0 items-center gap-3">
+                                      <span
+                                        className={`text-xs font-semibold ${
+                                          complete
+                                            ? "text-success"
+                                            : stage === "faturado" && !meta.sentToWarehouseAt
+                                              ? "text-warning-foreground"
+                                              : "text-app-muted"
+                                        }`}
+                                      >
+                                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                                      </span>
+                                      <ChevronRight className="size-4 text-app-muted" />
+                                    </div>
+                                  </button>
                                 );
                               })}
                               {!recentOrders.length && (
-                                <Empty text="Ainda não existem encomendas." />
+                                <div className="px-5 py-10 text-center">
+                                  <p className="text-sm text-app-muted">
+                                    Ainda não existem encomendas registadas.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigatePage("orders")}
+                                    className="app-button mt-4 min-h-9 px-4 text-xs"
+                                  >
+                                    Criar primeira encomenda
+                                  </button>
+                                </div>
                               )}
                             </div>
                           </section>
-                          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-1">
-                            <section className="app-card p-4">
-                              <h3 className="text-xs font-extrabold text-app-text">
-                                Progresso das Rotas
-                              </h3>
-                              <div className="mt-3">
-                                <ProgressRing value={routePercent} />
+
+                          <div className="space-y-4">
+                            <section className="app-card overflow-hidden">
+                              <div className="border-b border-app-border px-5 py-3.5">
+                                <h3 className="text-sm font-bold text-app-text">
+                                  Atenção necessária
+                                </h3>
                               </div>
-                              <p className="mt-2.5 text-center text-xs font-bold tabular-nums text-app-text">
-                                {completedRoutes} de {routes.length} rotas
-                              </p>
-                              <p className="text-center text-[11px] text-app-muted">concluídas</p>
+                              <div className="divide-y divide-app-border">
+                                {[
+                                  {
+                                    label: "Aguardam aprovação ou envio",
+                                    count: ordersAwaitingAdminCount,
+                                    onClick: () => openReportsFiltered("submitted", ""),
+                                  },
+                                  {
+                                    label: "Em preparação no armazém",
+                                    count: warehouseActiveCount,
+                                    onClick: () => navigatePage("operations"),
+                                  },
+                                  {
+                                    label: "Stock baixo ou esgotado",
+                                    count: lowStockCount,
+                                    onClick: () => navigatePage("operations"),
+                                  },
+                                  {
+                                    label: "Visitas pendentes",
+                                    count: pendingVisits.length,
+                                    onClick: () => navigatePage("routes"),
+                                  },
+                                ].map((item) => (
+                                  <button
+                                    key={item.label}
+                                    type="button"
+                                    onClick={item.onClick}
+                                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm transition-colors hover:bg-muted/35"
+                                  >
+                                    <span className="text-app-text">{item.label}</span>
+                                    <span
+                                      className={`font-bold tabular-nums ${
+                                        item.count > 0 ? "text-app-text" : "text-app-muted"
+                                      }`}
+                                    >
+                                      {item.count}
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
                             </section>
-                            <section className="app-card p-4">
-                              <h3 className="text-xs font-extrabold text-app-text">
-                                Progresso das Visitas
+
+                            <section className="app-card space-y-4 p-5">
+                              <h3 className="text-sm font-bold text-app-text">
+                                Progresso operacional
                               </h3>
-                              <div className="mt-3">
-                                <ProgressRing value={visitPercent} />
+                              <div>
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-medium text-app-text">Rotas</span>
+                                  <span className="text-app-muted tabular-nums">
+                                    {completedRoutes} / {routes.length} ({routePercent}%)
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+                                  <div
+                                    className="h-full rounded-full bg-app-accent transition-[width] duration-200"
+                                    style={{ width: `${routePercent}%` }}
+                                  />
+                                </div>
                               </div>
-                              <p className="mt-2.5 text-center text-xs font-bold tabular-nums text-app-text">
-                                {completedVisits} de {routeVisits.length} visitas
-                              </p>
-                              <p className="text-center text-[11px] text-app-muted">concluídas</p>
+                              <div>
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-medium text-app-text">Visitas</span>
+                                  <span className="text-app-muted tabular-nums">
+                                    {completedVisits} / {routeVisits.length} ({visitPercent}%)
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted">
+                                  <div
+                                    className="h-full rounded-full bg-app-accent transition-[width] duration-200"
+                                    style={{ width: `${visitPercent}%` }}
+                                  />
+                                </div>
+                              </div>
                             </section>
                           </div>
                         </div>
@@ -6649,43 +6945,59 @@ function Workspace() {
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h2 className="text-2xl font-bold">{t("Utilizadores e Permissões")}</h2>
-                        <p className="text-sm text-app-muted">
-                          Gerencie contas, perfis de acesso e responsabilidades — validadas na interface e no backend.
+                        <h2 className="text-2xl font-bold tracking-tight text-app-text">
+                          {t("Utilizadores e Permissões")}
+                        </h2>
+                        <p className="mt-0.5 text-sm text-app-muted">
+                          Contas e perfis operacionais validados na interface e no servidor.
                         </p>
                       </div>
-                      <button
-                        onClick={() => {
-                          setEditingUser(null);
-                          setNewUsername("");
-                          setNewPassword("");
-                          setNewUserAdmin(false);
-                          setNewUserOperationalRole("vendedor");
-                          setShowUserForm(true);
-                        }}
-                        className="rounded-lg bg-app-accent px-3 py-2 text-sm font-semibold text-primary-foreground"
-                      >
-                        + Criar utilizador
-                      </button>
-                    </div>
-                    <div className="grid gap-3 md:grid-cols-3">
-                      {ROLE_RESPONSIBILITIES.map((roleDef) => (
-                        <div
-                          key={roleDef.role}
-                          className="app-card flex flex-col gap-2 p-4"
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowRoleGuide((value) => !value)}
+                          className="app-secondary-button min-h-10 gap-1.5 px-3.5 text-sm"
                         >
-                          <div className="flex items-center gap-2">
-                            <ShieldCheck className="size-4 shrink-0 text-success" />
-                            <h3 className="text-xs font-bold text-app-text">{roleDef.title}</h3>
-                          </div>
-                          <ul className="space-y-1 text-[11px] leading-relaxed text-app-muted">
-                            {roleDef.items.map((item) => (
-                              <li key={item}>• {item}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
+                          <ShieldCheck className="size-4" />
+                          {showRoleGuide ? "Ocultar guia de perfis" : "Responsabilidades por perfil"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingUser(null);
+                            setNewUsername("");
+                            setNewPassword("");
+                            setNewUserAdmin(false);
+                            setNewUserOperationalRole("vendedor");
+                            setShowUserForm(true);
+                          }}
+                          className="app-button min-h-10 gap-1.5 px-4 text-sm"
+                        >
+                          <Plus className="size-4" />
+                          Criar utilizador
+                        </button>
+                      </div>
                     </div>
+                    {showRoleGuide && (
+                      <div className="grid gap-3 md:grid-cols-3">
+                        {ROLE_RESPONSIBILITIES.map((roleDef) => (
+                          <div
+                            key={roleDef.role}
+                            className="app-card flex flex-col gap-2 p-4"
+                          >
+                            <div className="flex items-center gap-2">
+                              <ShieldCheck className="size-4 shrink-0 text-success" />
+                              <h3 className="text-xs font-bold text-app-text">{roleDef.title}</h3>
+                            </div>
+                            <ul className="space-y-1 text-xs leading-relaxed text-app-muted">
+                              {roleDef.items.map((item) => (
+                                <li key={item}>· {item}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="app-card divide-y divide-app-border overflow-hidden">
                       {users.map((u) => (
                         <div
@@ -7627,14 +7939,6 @@ function Workspace() {
                     link.click();
                     URL.revokeObjectURL(url);
                   };
-                  const reportBadgeClass = (status: string) =>
-                    status === "completed"
-                      ? "bg-app-accent/15 text-success"
-                      : status === "submitted"
-                        ? "bg-app-orange/15 text-warning-foreground"
-                        : status === "cancelled"
-                          ? "bg-destructive/10 text-destructive"
-                          : "bg-muted text-app-muted";
 
                   return (
                     <div className="space-y-5">
@@ -7818,24 +8122,57 @@ function Workspace() {
                                     "Cliente";
                                   const displayId = getOrderDisplayId(order);
                                   const total = getOrderTotal(order.id);
+                                  const stage = resolveOrderStage(order.status, order.notes);
+                                  const stageDef = getStageDef(stage);
+                                  const { meta } = parseOrderMetaNote(order.notes);
+                                  const orderDateLabel = new Date(
+                                    order.created_at,
+                                  ).toLocaleDateString("pt-MZ", {
+                                    day: "2-digit",
+                                    month: "2-digit",
+                                    year: "numeric",
+                                  });
                                   return (
                                     <tr
                                       key={entry.id}
                                       data-testid={`order-${order.id}`}
                                       className="transition-colors hover:bg-muted/30"
                                     >
-                                      <td className="px-5 py-4 font-medium text-app-text tabular-nums">
-                                        {displayId}
+                                      <td className="px-5 py-3.5">
+                                        <p className="font-semibold text-app-text tabular-nums">
+                                          {displayId}
+                                        </p>
+                                        {meta.invoiceNumber && (
+                                          <p className="text-xs text-app-muted tabular-nums">
+                                            {meta.invoiceNumber}
+                                          </p>
+                                        )}
                                       </td>
-                                      <td className="px-4 py-4 font-medium text-app-text">
-                                        {companyName}
+                                      <td className="px-4 py-3.5">
+                                        <p className="font-medium text-app-text">{companyName}</p>
+                                        <p className="text-xs text-app-muted tabular-nums">
+                                          {orderDateLabel}
+                                        </p>
                                       </td>
-                                      <td className="px-4 py-4">
-                                        <span
-                                          className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${reportBadgeClass(order.status)}`}
+                                      <td className="px-4 py-3.5">
+                                        <p
+                                          className={`text-xs font-semibold ${
+                                            order.status === "completed"
+                                              ? "text-success"
+                                              : order.status === "cancelled"
+                                                ? "text-destructive"
+                                                : stage === "faturado" && !meta.sentToWarehouseAt
+                                                  ? "text-warning-foreground"
+                                                  : "text-app-text"
+                                          }`}
                                         >
-                                          {reportStatusText(order.status)}
-                                        </span>
+                                          {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                                        </p>
+                                        <p className="text-xs text-app-muted">
+                                          {stage === "faturado" && !meta.sentToWarehouseAt
+                                            ? "Aguarda envio ao armazém"
+                                            : reportStatusText(order.status)}
+                                        </p>
                                       </td>
                                       {canViewFinancials && (
                                         <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
