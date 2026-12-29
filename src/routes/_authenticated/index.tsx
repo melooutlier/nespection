@@ -100,6 +100,7 @@ import { WarehouseStockLogsPanel } from "@/components/warehouse-stock-logs-panel
 import {
   ROLE_RESPONSIBILITIES,
   canAdvanceFromInvoicedToReceived,
+  canBeAssignedToRoute,
   canRoleAdvanceToStage,
   canRoleIssueInvoice,
   canRoleViewFinancials,
@@ -4530,8 +4531,9 @@ function Workspace() {
                                     (u) =>
                                       u.active &&
                                       !u.isAdmin &&
-                                      getEffectiveOperationalRole(u.id, u.isAdmin, roleMap) ===
-                                        "vendedor",
+                                      canBeAssignedToRoute(
+                                        getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
+                                      ),
                                   )
                                   .sort((a, b) => a.username.localeCompare(b.username, "pt-MZ"))
                                   .map((u) => (
