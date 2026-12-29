@@ -191,12 +191,16 @@ export async function listProductStockOnServer(
 ): Promise<ServerActionMode<{ stock: Tables<"product_stock">[] }>> {
   if (!hasServerCredentials()) return { mode: "client" };
   await resolveUserOperationalRoleOnServer(userId);
-  const { data, error } = await supabaseAdmin
-    .from("product_stock")
-    .select("*")
-    .order("updated_at", { ascending: false });
-  if (error) throw new Error(error.message || "Não foi possível carregar o stock partilhado.");
-  return { mode: "server", stock: data ?? [] };
+  const productResult = await supabaseAdmin.from("products").select("id");
+  const stockResult = await supabaseAdmin.from("product_stock").select("*").order("updated_at", { ascending: false });
+  if (productResult.error || stockResult.error) {
+    throw new Error(productResult.error?.message || stockResult.error?.message || "Não foi possível carregar o stock partilhado.");
+  }
+  const stockByProduct = new Map((stockResult.data ?? []).map((row) => [row.product_id, row]));
+  const stock = (productResult.data ?? []).map((product) => stockByProduct.get(product.id) ?? {
+    product_id: product.id, quantity: 0, low_threshold: 10, updated_at: "", updated_by: null,
+  });
+  return { mode: "server", stock };
 }
 
 export async function saveProductStockOnServer(
