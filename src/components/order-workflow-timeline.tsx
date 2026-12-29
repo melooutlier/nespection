@@ -142,6 +142,7 @@ export function OrderWorkflowTimeline({
     nextStage?.id === "recebido_armazem" && !canAdvanceFromInvoicedToReceived(meta);
   const canEditDeliveryDate = currentRole === "admin" || (currentRole === "vendedor" && currentDef.step <= 3);
   const canIssueInvoice = canRoleIssueInvoice(currentRole, currentStage);
+  const canViewInvoice = canIssueInvoice || (currentRole === "armazem_responsavel" && Boolean(meta.invoiceNumber));
   const canRecordException = currentRole === "admin" || currentRole === "armazem_responsavel";
 
   const warehouseUsers = staffOptions.filter((s) => s.role === "armazem_responsavel");
@@ -242,14 +243,14 @@ export function OrderWorkflowTimeline({
               Registar exceção
             </button>
           )}
-          {canIssueInvoice && (
+          {canViewInvoice && (
             <button
               type="button"
               onClick={onOpenInvoice}
               className="app-secondary-button min-h-9 gap-1.5 px-3 text-xs"
             >
               <FileText className="size-3.5" />
-              Emitir Fatura
+              {currentRole === "armazem_responsavel" ? "Ver Fatura" : "Emitir Fatura"}
             </button>
           )}
           {meta.invoiceNumber && (
