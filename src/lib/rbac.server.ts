@@ -186,6 +186,44 @@ export async function setUserOperationalRoleOnServer(
   };
 }
 
+export async function listProductStockOnServer(
+  userId: string,
+): Promise<ServerActionMode<{ stock: Tables<"product_stock">[] }>> {
+  if (!hasServerCredentials()) return { mode: "client" };
+  await resolveUserOperationalRoleOnServer(userId);
+  const { data, error } = await supabaseAdmin
+    .from("product_stock")
+    .select("*")
+    .order("updated_at", { ascending: false });
+  if (error) throw new Error(error.message || "Não foi possível carregar o stock partilhado.");
+  return { mode: "server", stock: data ?? [] };
+}
+
+export async function saveProductStockOnServer(
+  userId: string,
+  records: Array<{ productId: string; quantity: number; lowThreshold: number }>,
+): Promise<ServerActionMode<{ stock: Tables<"product_stock">[] }>> {
+  if (!hasServerCredentials()) return { mode: "client" };
+  const caller = await resolveUserOperationalRoleOnServer(userId);
+  if (!caller.isAdmin && caller.operationalRole !== "armazem_responsavel") {
+    throw new Error("Apenas o Administrador ou o responsável do Armazém pode actualizar o stock.");
+  }
+  const now = new Date().toISOString();
+  const rows = records.map((record) => ({
+    product_id: record.productId,
+    quantity: record.quantity,
+    low_threshold: record.lowThreshold,
+    updated_at: now,
+    updated_by: userId,
+  }));
+  const { data, error } = await supabaseAdmin
+    .from("product_stock")
+    .upsert(rows, { onConflict: "product_id" })
+    .select("*");
+  if (error) throw new Error(error.message || "Não foi possível guardar o stock.");
+  return { mode: "server", stock: data ?? [] };
+}
+
 export async function listOperationalOrdersOnServer(
   userId: string,
 ): Promise<
