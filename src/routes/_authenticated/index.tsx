@@ -2254,7 +2254,7 @@ function Workspace() {
         void refreshOrders();
         void refreshStock();
       }
-    }, 30_000);
+    }, 60_000);
     return () => {
       window.clearInterval(syncInterval);
       window.removeEventListener("storage", handleStorageSync);
