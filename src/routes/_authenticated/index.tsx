@@ -2225,7 +2225,14 @@ function Workspace() {
     window.addEventListener("storage", handleStorageSync);
     window.addEventListener("focus", syncLocalState);
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    // Keep separate logins in sync even when both screens remain open.
+    const syncInterval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshOrders();
+      }
+    }, 60_000);
     return () => {
+      window.clearInterval(syncInterval);
       window.removeEventListener("storage", handleStorageSync);
       window.removeEventListener("focus", syncLocalState);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
