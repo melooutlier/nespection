@@ -186,6 +186,58 @@ export async function setUserOperationalRoleOnServer(
   };
 }
 
+export async function listOperationalOrdersOnServer(
+  userId: string,
+): Promise<
+  ServerActionMode<{
+    orders: Tables<"orders">[];
+    orderItems: Tables<"order_items">[];
+  }>
+> {
+  if (!hasServerCredentials()) {
+    return { mode: "client" };
+  }
+
+  const caller = await resolveUserOperationalRoleOnServer(userId);
+  const { data: allOrders, error: ordersError } = await supabaseAdmin
+    .from("orders")
+    .select("*")
+    .order("created_at", { ascending: false });
+
+  if (ordersError) {
+    throw new Error(ordersError.message || "Não foi possível carregar as encomendas.");
+  }
+
+  const visibleOrders = (allOrders ?? []).filter((order) =>
+    canUserViewOrderByRole({
+      role: caller.operationalRole,
+      userId: caller.userId,
+      order,
+    }),
+  );
+  const visibleOrderIds = visibleOrders.map((order) => order.id);
+
+  if (!visibleOrderIds.length) {
+    return { mode: "server", orders: [], orderItems: [] };
+  }
+
+  const { data: visibleItems, error: itemsError } = await supabaseAdmin
+    .from("order_items")
+    .select("*")
+    .in("order_id", visibleOrderIds)
+    .order("created_at");
+
+  if (itemsError) {
+    throw new Error(itemsError.message || "Não foi possível carregar os artigos das encomendas.");
+  }
+
+  return {
+    mode: "server",
+    orders: visibleOrders,
+    orderItems: visibleItems ?? [],
+  };
+}
+
 async function fetchOrderOrThrow(orderId: string): Promise<Tables<"orders">> {
   const { data, error } = await supabaseAdmin
     .from("orders")
