@@ -444,10 +444,15 @@ export function canUserViewOrderByRole(params: {
   const { meta } = parseOrderMetaNote(order.notes);
 
   if (role === "armazem_responsavel") {
+    // When the Admin assigns a specific warehouse operator, only that account
+    // receives the order. Unassigned dispatches remain visible to all warehouse staff.
+    if (meta.assignedWarehouseUserId && meta.assignedWarehouseUserId !== userId) {
+      return false;
+    }
     if (["recebido_armazem", "em_preparacao", "pronto_entrega", "saiu_entrega", "concluido"].includes(stage)) {
       return true;
     }
-    // Only show faturado orders that the Admin explicitly dispatched to the warehouse
+    // Only show invoiced orders explicitly dispatched by the Admin.
     if (stage === "faturado" && meta.sentToWarehouseAt) {
       return true;
     }
