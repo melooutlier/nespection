@@ -711,9 +711,9 @@ function Workspace() {
       requestedQuantity: existingQty + 1,
       canViewExactQuantity: canViewExactStock,
     });
-    if (stockRecord && stockRecord.quantity <= 0 && existingQty === 0) {
+    if ((!stockRecord || stockRecord.quantity <= 0) && existingQty === 0) {
       const confirmed = window.confirm(
-        `ATENÇÃO: ${product.name} está sem stock (0 unidades).\n\nPode continuar com a encomenda se o cliente aceitar aguardar pela reposição. Confirme a previsão de chegada antes de avançar.\n\nPretende incluir este produto na encomenda?`,
+        `ATENÇÃO: ${product.name} ${stockRecord ? "está sem stock (0 unidades)" : "não tem stock registado"}.\n\nPode continuar com a encomenda se o cliente aceitar aguardar pela reposição. Confirme a previsão de chegada antes de avançar.\n\nPretende incluir este produto na encomenda?`,
       );
       if (!confirmed) return;
     }
