@@ -74,6 +74,16 @@ describe("Seller stock visibility and backorders", () => {
     expect(visibility.showExactQuantity).toBe(true);
   });
 
+  it("shows sellers that zero stock means zero remaining units", () => {
+    const visibility = getStockVisibility(
+      { quantity: 0, lowThreshold: 10, updatedAt: "2026-12-29T08:00:00.000Z" },
+      false,
+    );
+    expect(visibility.label).toBe("Restam 0 unidades");
+    expect(visibility.showExactQuantity).toBe(true);
+    expect(visibility.tone).toBe("out");
+  });
+
   it("does not silently treat an unregistered stock value as available", () => {
     const visibility = getStockVisibility(undefined, false);
     expect(visibility.label).toBe("Stock não registado");
