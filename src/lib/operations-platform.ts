@@ -621,8 +621,8 @@ export function getStockVisibility(
 ): StockVisibility {
   if (!record) {
     return {
-      label: canViewExactQuantity ? "Sem registo" : "Disponível",
-      tone: canViewExactQuantity ? "unset" : "ok",
+      label: "Stock não registado",
+      tone: "unset",
       showExactQuantity: false,
       quantity: null,
       lowThreshold: 10,
@@ -715,14 +715,14 @@ export function checkProductStockForQuantity(params: {
   const tone: StockTone = available <= 0 ? "out" : available <= threshold ? "low" : "ok";
 
   if (available <= 0) {
+    // Zero stock is a sales warning, not an automatic prohibition:
+    // the seller may accept an order for a future replenishment date.
     return {
-      allowed: false,
-      maxQuantity: 0,
+      allowed: true,
+      maxQuantity: null,
       availableQuantity: 0,
       tone: "out",
-      reason: canViewExactQuantity
-        ? "Produto esgotado (0 unidades em stock)."
-        : "Produto indisponível de momento (sem stock).",
+      reason: "Produto sem stock. Confirme com o cliente a previsão de chegada antes de avançar.",
     };
   }
 
