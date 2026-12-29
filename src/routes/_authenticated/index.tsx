@@ -257,6 +257,8 @@ function Workspace() {
   const [showBrandForm, setShowBrandForm] = useState(false);
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [showRoleGuide, setShowRoleGuide] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [language, setLanguage] = useState<"pt" | "en">(() =>
     typeof window !== "undefined" && window.localStorage.getItem("nespection-language") === "en"
       ? "en"
@@ -3258,15 +3260,24 @@ function Workspace() {
                     </p>
                     {group.items.map((item) => {
                       const Icon = item.icon;
-                      if (item.id === "catalog")
+                      if (item.id === "catalog") {
+                        const catalogActive = ["products", "brands", "categories"].includes(page);
                         return (
                           <div key={item.id}>
                             <button
                               onClick={() => setCatalogExpanded((value) => !value)}
                               aria-expanded={catalogExpanded}
-                              className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13px] font-medium transition ${["products", "brands", "categories"].includes(page) ? "bg-app-accent/20 text-app-nav-foreground" : "text-app-nav-foreground/85 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                              className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${catalogActive ? "bg-app-nav-hover text-app-nav-foreground font-semibold" : "text-app-nav-foreground/80 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                             >
-                              <Icon className="size-4 shrink-0" />
+                              {catalogActive && (
+                                <span
+                                  aria-hidden="true"
+                                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-app-accent"
+                                />
+                              )}
+                              <Icon
+                                className={`size-4 shrink-0 ${catalogActive ? "text-app-accent" : "text-app-nav-foreground/70"}`}
+                              />
                               <span className="flex-1 whitespace-nowrap">{t("Catálogo")}</span>
                             </button>
                             {catalogExpanded && (
@@ -3279,7 +3290,7 @@ function Workspace() {
                                   <button
                                     key={child.id}
                                     onClick={() => navigatePage(child.id)}
-                                    className={`min-h-9 w-full rounded-lg pl-9 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-accent/25 font-semibold text-app-nav-foreground" : "text-app-nav-foreground/75 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                                    className={`min-h-9 w-full rounded-[0.5rem] pl-9 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-nav-hover font-semibold text-app-accent" : "text-app-nav-foreground/70 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                                   >
                                     {t(child.label)}
                                   </button>
@@ -3288,18 +3299,27 @@ function Workspace() {
                             )}
                           </div>
                         );
+                      }
                       const isActive = page === item.id || (page === "client" && item.id === "routes");
                       return (
                         <button
                           key={item.id}
                           onClick={() => navigatePage(item.id)}
-                          className={`flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 text-left text-[13px] font-medium transition ${isActive ? "bg-app-accent text-app-active-foreground shadow-xs" : "text-app-nav-foreground/85 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                          className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${isActive ? "bg-app-nav-hover text-app-nav-foreground font-semibold" : "text-app-nav-foreground/80 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                         >
-                          <Icon className="size-4 shrink-0" />
+                          {isActive && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-app-accent"
+                            />
+                          )}
+                          <Icon
+                            className={`size-4 shrink-0 ${isActive ? "text-app-accent" : "text-app-nav-foreground/70"}`}
+                          />
                           <span className="min-w-0 flex-1 truncate">{t(item.label)}</span>
                           {item.count ? (
                             <span
-                              className={`text-[11px] font-semibold tabular-nums ${isActive ? "text-app-active-foreground/90" : "text-app-nav-foreground/60"}`}
+                              className={`text-[11px] font-semibold tabular-nums ${isActive ? "text-app-accent" : "text-app-nav-foreground/60"}`}
                             >
                               {item.count}
                             </span>
@@ -3334,16 +3354,31 @@ function Workspace() {
             </aside>
           )}
           <div className="min-w-0 flex-1">
-            <header className="sticky top-0 z-30 flex h-[56px] items-center justify-between gap-4 border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
-              <div className="flex min-w-0 items-center gap-3">
+            <header className="sticky top-0 z-30 flex h-[60px] items-center justify-between gap-3 border-b border-app-border bg-card/95 px-3 backdrop-blur sm:px-6 lg:px-8">
+              <div className="flex min-w-0 flex-1 items-center gap-3">
                 {isAdmin ? (
-                  <button
-                    aria-label="Alternar menu"
-                    onClick={() => setSidebarOpen((value) => !value)}
-                    className="grid size-9 shrink-0 place-items-center rounded-lg text-app-text transition hover:bg-muted"
-                  >
-                    <Menu className="size-[18px]" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Abrir menu"
+                      onClick={() => setSidebarOpen((value) => !value)}
+                      className="grid size-9 shrink-0 place-items-center rounded-[0.625rem] border border-app-border bg-card text-app-text transition hover:bg-muted md:hidden"
+                    >
+                      <Menu className="size-[18px]" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={sidebarOpen ? "Recolher menu lateral" : "Expandir menu lateral"}
+                      onClick={() => setSidebarOpen((value) => !value)}
+                      className="hidden size-8 shrink-0 place-items-center rounded-full border border-app-border bg-card text-app-muted transition hover:border-app-accent/60 hover:bg-muted hover:text-app-text md:grid"
+                    >
+                      {sidebarOpen ? (
+                        <ChevronLeft className="size-4" />
+                      ) : (
+                        <ChevronRight className="size-4" />
+                      )}
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -3358,8 +3393,181 @@ function Workspace() {
                     </span>
                   </button>
                 )}
+                <div className="relative w-full max-w-[16rem] sm:max-w-xs md:max-w-sm">
+                  <input
+                    type="search"
+                    value={globalSearch}
+                    onFocus={() => setGlobalSearchOpen(true)}
+                    onBlur={() => {
+                      window.setTimeout(() => setGlobalSearchOpen(false), 160);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setGlobalSearch("");
+                        setGlobalSearchOpen(false);
+                      }
+                    }}
+                    onChange={(e) => {
+                      setGlobalSearch(e.target.value);
+                      setGlobalSearchOpen(true);
+                    }}
+                    placeholder={t("Pesquisar encomenda, cliente ou produto")}
+                    aria-label={t("Pesquisar")}
+                    className="app-input min-h-9 py-1.5 pr-9 pl-3.5 text-[13px]"
+                  />
+                  <Search
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-app-muted"
+                  />
+                  {globalSearchOpen &&
+                    globalSearch.trim().length > 0 &&
+                    (() => {
+                      const q = globalSearch.trim().toLowerCase();
+                      const matchedOrders = visibleOrders
+                        .filter((o) => o.status !== "draft")
+                        .filter((o) => {
+                          const c = companies.find((comp) => comp.id === o.company_id);
+                          const { meta } = parseOrderMetaNote(o.notes);
+                          return `${getGlobalOrderDisplayId(o)} ${meta.invoiceNumber ?? ""} ${c?.name ?? ""} ${c?.short_name ?? ""}`
+                            .toLowerCase()
+                            .includes(q);
+                        })
+                        .slice(0, 5);
+                      const matchedCompanies = companies
+                        .filter((c) =>
+                          `${c.name} ${c.short_name ?? ""} ${c.reference ?? ""}`
+                            .toLowerCase()
+                            .includes(q),
+                        )
+                        .slice(0, 4);
+                      const matchedProducts = isAdmin
+                        ? products
+                            .filter((p) =>
+                              `${p.name} ${p.code}`.toLowerCase().includes(q),
+                            )
+                            .slice(0, 4)
+                        : [];
+                      const hasAny =
+                        matchedOrders.length > 0 ||
+                        matchedCompanies.length > 0 ||
+                        matchedProducts.length > 0;
+                      return (
+                        <div className="app-card absolute left-0 right-0 top-11 z-50 max-h-80 overflow-y-auto p-1.5 shadow-lg">
+                          {!hasAny ? (
+                            <p className="px-3 py-4 text-center text-xs text-app-muted">
+                              Sem resultados para «{globalSearch.trim()}».
+                            </p>
+                          ) : (
+                            <div className="space-y-1">
+                              {matchedOrders.length > 0 && (
+                                <div>
+                                  <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold text-app-muted">
+                                    Encomendas
+                                  </p>
+                                  {matchedOrders.map((o) => {
+                                    const c = companies.find((comp) => comp.id === o.company_id);
+                                    const { meta } = parseOrderMetaNote(o.notes);
+                                    return (
+                                      <button
+                                        key={o.id}
+                                        type="button"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          setActiveReportVisitId(null);
+                                          setActiveReportOrderId(o.id);
+                                          setPage("history");
+                                          setGlobalSearch("");
+                                          setGlobalSearchOpen(false);
+                                        }}
+                                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-muted"
+                                      >
+                                        <span className="truncate font-semibold text-app-text">
+                                          <span className="tabular-nums">
+                                            {getGlobalOrderDisplayId(o)}
+                                          </span>{" "}
+                                          · {c?.short_name || c?.name || "Cliente"}
+                                        </span>
+                                        <span className="shrink-0 text-[11px] text-app-muted tabular-nums">
+                                          {meta.invoiceNumber || "Ver"}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {matchedCompanies.length > 0 && (
+                                <div>
+                                  <p className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-app-muted">
+                                    Clientes
+                                  </p>
+                                  {matchedCompanies.map((c) => (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        setActiveReportOrderId(null);
+                                        setActiveReportVisitId(null);
+                                        setReportPage(1);
+                                        setPage("history");
+                                        void navigate({
+                                          search: (previous) => ({
+                                            ...previous,
+                                            orderDate: "",
+                                            orderStatus: "all",
+                                            orderCompany: c.id,
+                                          }),
+                                        });
+                                        setGlobalSearch("");
+                                        setGlobalSearchOpen(false);
+                                      }}
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-muted"
+                                    >
+                                      <span className="truncate font-semibold text-app-text">
+                                        {c.short_name || c.name}
+                                      </span>
+                                      <span className="shrink-0 text-[11px] text-app-muted">
+                                        {c.reference || "Histórico"}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {matchedProducts.length > 0 && (
+                                <div>
+                                  <p className="px-2.5 pt-1.5 pb-0.5 text-[11px] font-semibold text-app-muted">
+                                    Produtos
+                                  </p>
+                                  {matchedProducts.map((p) => (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        navigatePage("products");
+                                        setGlobalSearch("");
+                                        setGlobalSearchOpen(false);
+                                      }}
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-muted"
+                                    >
+                                      <span className="truncate font-semibold text-app-text">
+                                        {p.name}
+                                      </span>
+                                      <span className="shrink-0 text-[11px] text-app-muted tabular-nums">
+                                        {p.code}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                </div>
                 {activeCrumb.label && (
-                  <div className="hidden min-w-0 items-center gap-1.5 text-xs text-app-muted sm:flex">
+                  <div className="hidden min-w-0 items-center gap-1.5 text-xs text-app-muted xl:flex">
                     <span className="truncate whitespace-nowrap">{activeCrumb.group}</span>
                     <span aria-hidden="true">/</span>
                     <span className="truncate whitespace-nowrap font-semibold text-app-text">
@@ -3368,7 +3576,7 @@ function Workspace() {
                   </div>
                 )}
               </div>
-              <div className="relative flex items-center gap-3 sm:gap-5">
+              <div className="relative flex shrink-0 items-center gap-2 sm:gap-3">
                 <button
                   aria-label="Notificações"
                   aria-expanded={notificationsOpen}
@@ -3376,11 +3584,11 @@ function Workspace() {
                     setNotificationsOpen((value) => !value);
                     setProfileOpen(false);
                   }}
-                  className="relative grid size-9 place-items-center rounded-lg text-app-text transition hover:bg-muted"
+                  className="app-icon-button relative !size-9 rounded-full"
                 >
                   <Bell className="size-[17px]" />
                   {pendingVisits.length > 0 && (
-                    <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-app-accent px-1 text-[10px] font-bold leading-4 text-primary-foreground tabular-nums">
+                    <span className="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-app-accent px-1 text-[10px] font-bold leading-4 text-primary-foreground tabular-nums">
                       {pendingVisits.length}
                     </span>
                   )}
@@ -3392,13 +3600,13 @@ function Workspace() {
                   }}
                   aria-label="Menu da conta"
                   aria-expanded={profileOpen}
-                  className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold transition hover:bg-muted"
+                  className="flex items-center gap-2 rounded-full border border-app-border bg-card py-1 pl-1 pr-2.5 text-xs font-semibold transition hover:bg-muted"
                 >
                   <span className="grid size-7 place-items-center rounded-full bg-app-text text-card">
                     <UserRound className="size-4" />
                   </span>
-                  <span className="max-w-28 truncate sm:max-w-36">{username}</span>
-                  <ChevronDown className="size-3.5" />
+                  <span className="hidden max-w-28 truncate sm:inline sm:max-w-36">{username}</span>
+                  <ChevronDown className="size-3.5 text-app-muted" />
                 </button>
                 {profileOpen && (
                   <div className="app-card absolute right-0 top-11 z-50 w-56 p-3 shadow-lg">
@@ -3715,22 +3923,24 @@ function Workspace() {
                               Visão geral e pendências da operação.
                             </p>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2.5">
                             <button
                               type="button"
                               onClick={() => navigatePage("operations")}
-                              className="app-secondary-button min-h-10 gap-1.5 px-4 text-sm"
+                              className="app-secondary-button"
                             >
                               <Warehouse className="size-4" />
                               Abrir armazém
+                              <ChevronRight className="size-3.5 opacity-70" />
                             </button>
                             <button
                               type="button"
                               onClick={() => navigatePage("orders")}
-                              className="app-button min-h-10 gap-1.5 px-4 text-sm"
+                              className="app-button"
                             >
                               <Plus className="size-4" />
                               Nova encomenda
+                              <ChevronRight className="size-3.5 opacity-80" />
                             </button>
                           </div>
                         </div>
@@ -3803,80 +4013,103 @@ function Workspace() {
                               <button
                                 type="button"
                                 onClick={() => openReportsFiltered("all", "")}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-app-blue hover:underline"
+                                className="app-secondary-button min-h-8 gap-1 px-3 py-1 text-xs"
                               >
-                                Ver todas <ChevronRight className="size-3.5" />
+                                Ver todas <ChevronRight className="size-3.5 opacity-70" />
                               </button>
                             </div>
-                            <div className="divide-y divide-app-border">
-                              {recentOrders.map((order) => {
-                                const client = companies.find(
-                                  (company) => company.id === order.company_id,
-                                );
-                                const stage = resolveOrderStage(order.status, order.notes);
-                                const stageDef = getStageDef(stage);
-                                const { meta } = parseOrderMetaNote(order.notes);
-                                const complete = order.status === "completed";
-                                return (
-                                  <button
-                                    key={order.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setActiveReportVisitId(null);
-                                      setActiveReportOrderId(order.id);
-                                      setPage("history");
-                                    }}
-                                    className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/35"
-                                  >
-                                    <div className="min-w-0">
-                                      <p className="truncate text-sm font-semibold text-app-text">
-                                        <span className="tabular-nums">
-                                          {getGlobalOrderDisplayId(order)}
-                                        </span>
-                                        <span aria-hidden="true" className="mx-1.5 text-app-muted">
-                                          ·
-                                        </span>
-                                        <span>
-                                          {client?.short_name || client?.name || "Cliente"}
-                                        </span>
-                                      </p>
-                                      <p className="mt-0.5 truncate text-xs text-app-muted tabular-nums">
-                                        {formatOrderTime(order.created_at)}
-                                        {meta.invoiceNumber ? ` · ${meta.invoiceNumber}` : ""}
-                                      </p>
-                                    </div>
-                                    <div className="flex shrink-0 items-center gap-3">
-                                      <span
-                                        className={`text-xs font-semibold ${
-                                          complete
-                                            ? "text-success"
-                                            : stage === "faturado" && !meta.sentToWarehouseAt
-                                              ? "text-warning-foreground"
-                                              : "text-app-muted"
-                                        }`}
-                                      >
-                                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
-                                      </span>
-                                      <ChevronRight className="size-4 text-app-muted" />
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                              {!recentOrders.length && (
-                                <div className="px-5 py-10 text-center">
-                                  <p className="text-sm text-app-muted">
-                                    Ainda não existem encomendas registadas.
-                                  </p>
-                                  <button
-                                    type="button"
-                                    onClick={() => navigatePage("orders")}
-                                    className="app-button mt-4 min-h-9 px-4 text-xs"
-                                  >
-                                    Criar primeira encomenda
-                                  </button>
-                                </div>
-                              )}
-                            </div>
+                            {recentOrders.length > 0 ? (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
+                                  <thead className="app-table-head">
+                                    <tr>
+                                      <th className="px-4 py-3">ID</th>
+                                      <th className="px-4 py-3">Cliente</th>
+                                      <th className="px-4 py-3">Estado</th>
+                                      <th className="px-4 py-3">Documento</th>
+                                      <th className="px-4 py-3">Data</th>
+                                      <th className="px-4 py-3 text-right">Ação</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-app-border">
+                                    {recentOrders.map((order) => {
+                                      const client = companies.find(
+                                        (company) => company.id === order.company_id,
+                                      );
+                                      const stage = resolveOrderStage(order.status, order.notes);
+                                      const stageDef = getStageDef(stage);
+                                      const { meta } = parseOrderMetaNote(order.notes);
+                                      const complete = order.status === "completed";
+                                      const openOrder = () => {
+                                        setActiveReportVisitId(null);
+                                        setActiveReportOrderId(order.id);
+                                        setPage("history");
+                                      };
+                                      return (
+                                        <tr key={order.id} className="app-table-row">
+                                          <td className="px-4 py-3 font-medium text-app-text tabular-nums">
+                                            {getGlobalOrderDisplayId(order)}
+                                          </td>
+                                          <td className="px-4 py-3">
+                                            <button
+                                              type="button"
+                                              onClick={openOrder}
+                                              className="app-table-link max-w-[200px] truncate"
+                                            >
+                                              {client?.short_name || client?.name || "Cliente"}
+                                            </button>
+                                          </td>
+                                          <td className="px-4 py-3">
+                                            <span
+                                              className={`text-xs font-semibold ${
+                                                complete
+                                                  ? "text-success"
+                                                  : stage === "faturado" && !meta.sentToWarehouseAt
+                                                    ? "text-warning-foreground"
+                                                    : "text-app-text"
+                                              }`}
+                                            >
+                                              {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                                            </span>
+                                          </td>
+                                          <td className="px-4 py-3 text-xs text-app-muted tabular-nums">
+                                            {meta.invoiceNumber || "—"}
+                                          </td>
+                                          <td className="px-4 py-3 text-xs text-app-muted tabular-nums">
+                                            {formatOrderTime(order.created_at)}
+                                          </td>
+                                          <td className="px-4 py-3 text-right">
+                                            <button
+                                              type="button"
+                                              aria-label={`Abrir encomenda ${getGlobalOrderDisplayId(order)}`}
+                                              title="Abrir encomenda"
+                                              onClick={openOrder}
+                                              className="app-icon-button"
+                                            >
+                                              <Eye className="size-4" />
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="px-5 py-10 text-center">
+                                <p className="text-sm text-app-muted">
+                                  Ainda não existem encomendas registadas.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => navigatePage("orders")}
+                                  className="app-button mt-4 min-h-9 px-4 text-xs"
+                                >
+                                  Criar primeira encomenda
+                                  <ChevronRight className="size-3.5 opacity-80" />
+                                </button>
+                              </div>
+                            )}
                           </section>
 
                           <div className="space-y-4">
@@ -6832,66 +7065,60 @@ function Workspace() {
                     )}
                     <div className="app-card overflow-hidden">
                       <div className="overflow-x-auto">
-                        <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-                          <thead className="bg-app-shell text-app-text">
+                        <table className="w-full min-w-[760px] border-collapse text-left text-[13px]">
+                          <thead className="app-table-head">
                             <tr>
-                              <th className="border-b border-r border-app-border px-4 py-3 font-semibold">
-                                Nome Completo
-                              </th>
-                              <th className="border-b border-r border-app-border px-4 py-3 font-semibold">
-                                Nome Curto
-                              </th>
-                              <th className="border-b border-r border-app-border px-4 py-3 font-semibold">
-                                Endereço
-                              </th>
-                              <th className="border-b border-r border-app-border px-4 py-3 font-semibold">
-                                Referência
-                              </th>
-                              <th className="border-b border-r border-app-border px-4 py-3 font-semibold">
-                                Estado
-                              </th>
-                              <th className="border-b border-app-border px-4 py-3 text-center font-semibold">
-                                Ações
-                              </th>
+                              <th className="px-4 py-3">Nome Completo</th>
+                              <th className="px-4 py-3">Nome Curto</th>
+                              <th className="px-4 py-3">Endereço</th>
+                              <th className="px-4 py-3">Referência</th>
+                              <th className="px-4 py-3">Estado</th>
+                              <th className="px-4 py-3 text-right">Ações</th>
                             </tr>
                           </thead>
-                          <tbody>
+                          <tbody className="divide-y divide-app-border">
                             {companies.map((company) => (
-                              <tr key={company.id} className="transition hover:bg-app-shell/70">
-                                <td className="border-b border-r border-app-border px-4 py-3 font-medium text-app-text">
-                                  {company.name}
+                              <tr key={company.id} className="app-table-row">
+                                <td className="px-4 py-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => setHistoryCompany(company)}
+                                    className="app-table-link"
+                                  >
+                                    {company.name}
+                                  </button>
                                 </td>
-                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                <td className="px-4 py-3 text-app-text">
                                   {company.short_name || "—"}
                                 </td>
-                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                <td className="px-4 py-3 text-app-muted">
                                   {company.address || "—"}
                                 </td>
-                                <td className="border-b border-r border-app-border px-4 py-3 text-app-text">
+                                <td className="px-4 py-3 text-app-muted tabular-nums">
                                   {company.reference || "—"}
                                 </td>
-                                <td className="border-b border-r border-app-border px-4 py-3">
+                                <td className="px-4 py-3">
                                   <span
-                                    className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
+                                    className={`inline-flex rounded-[0.5rem] px-2.5 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
                                   >
                                     {company.active ? "Ativo" : "Inativo"}
                                   </span>
                                 </td>
-                                <td className="border-b border-app-border px-4 py-2">
-                                  <div className="flex items-center justify-center gap-2">
+                                <td className="px-4 py-2.5">
+                                  <div className="flex items-center justify-end gap-2">
                                     <button
                                       type="button"
                                       onClick={() => setHistoryCompany(company)}
                                       title={`Histórico comercial de ${company.name}`}
                                       aria-label={`Histórico de ${company.name}`}
-                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-app-text transition hover:bg-muted"
+                                      className="app-icon-button"
                                     >
                                       <History className="size-4" />
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => void toggleCompany(company)}
-                                      className="app-secondary-button min-h-9 px-2.5 text-xs"
+                                      className="app-secondary-button min-h-8 px-3 py-1 text-xs"
                                     >
                                       {company.active ? "Desativar" : "Ativar"}
                                     </button>
@@ -6906,7 +7133,7 @@ function Workspace() {
                                         setEditedCompanyReference(company.reference ?? "");
                                         setEditedCompanyZone(company.zone_id ?? "");
                                       }}
-                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-app-blue transition hover:bg-app-blue/5"
+                                      className="app-icon-button text-app-blue hover:bg-app-blue/5"
                                     >
                                       <Pencil className="size-4" />
                                     </button>
@@ -6915,7 +7142,7 @@ function Workspace() {
                                       title="Eliminar"
                                       disabled={busy}
                                       onClick={() => void deleteCompany(company)}
-                                      className="grid size-9 place-items-center rounded-lg border border-app-border text-destructive transition hover:bg-destructive/5 disabled:opacity-50"
+                                      className="app-icon-button text-destructive hover:bg-destructive/5 disabled:opacity-50"
                                     >
                                       <Trash2 className="size-4" />
                                     </button>
@@ -6997,84 +7224,108 @@ function Workspace() {
                         ))}
                       </div>
                     )}
-                    <div className="app-card divide-y divide-app-border overflow-hidden">
-                      {users.map((u) => (
-                        <div
-                          key={u.id}
-                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-muted/30"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold text-app-text">{u.username}</p>
-                            <p className="text-xs text-app-muted">
-                              {u.isAdmin
-                                ? "Administrador"
-                                : operationalRoleLabel(
-                                    getEffectiveOperationalRole(u.id, false, roleMap),
-                                  )}{" "}
-                              · {t(u.active ? "Activo" : "Desactivado")}
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {!u.isAdmin && (
-                              <select
-                                aria-label={`Perfil operacional de ${u.username}`}
-                                className="app-select h-8 text-xs"
-                                disabled={busy}
-                                value={getEffectiveOperationalRole(u.id, false, roleMap)}
-                                onChange={(e) =>
-                                  void handleChangeUserOperationalRole(
-                                    u,
-                                    e.target.value as OperationalRole,
-                                  )
-                                }
-                              >
-                                <option value="vendedor">Vendedor</option>
-                                <option value="armazem_responsavel">Armazenista</option>
-                              </select>
-                            )}
-                            <button
-                              onClick={() => {
-                                setEditingUser(u);
-                                setNewUserOperationalRole(
-                                  getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
-                                );
-                                setShowUserForm(true);
-                              }}
-                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
-                            >
-                              <Pencil className="size-3.5 text-app-blue" />
-                              <span>{t("Editar")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={u.id === userId}
-                              onClick={() =>
-                                setConfirmation({
-                                  message: "Tem a certeza de que pretende eliminar o utilizador " + u.username + "? Esta acção não pode ser desfeita.",
-                                  action: async () => {
-                                    setBusy(true);
-                                    try {
-                                      const { error } = await supabase.functions.invoke("manage-users", { body: { action: "delete", userId: u.id } });
-                                      if (error) throw error;
-                                      toast.success("Utilizador eliminado.");
-                                      await loadData();
-                                    } catch (error) {
-                                      toast.error(error instanceof Error ? error.message : "Não foi possível eliminar o utilizador.");
-                                    } finally {
-                                      setBusy(false);
-                                    }
-                                  },
-                                })
-                              }
-                              className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
-                              title={u.id === userId ? "Não pode eliminar a sua própria conta" : "Eliminar utilizador"}
-                            >
-                              <Trash2 className="size-3.5 text-destructive" />
-                              <span>{t("Eliminar")}</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                    <div className="app-card overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[660px] border-collapse text-left text-[13px]">
+                          <thead className="app-table-head">
+                            <tr>
+                              <th className="px-4 py-3">Utilizador</th>
+                              <th className="px-4 py-3">Perfil</th>
+                              <th className="px-4 py-3">Estado</th>
+                              <th className="px-4 py-3">Alterar perfil</th>
+                              <th className="px-4 py-3 text-right">Ações</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-app-border">
+                            {users.map((u) => (
+                              <tr key={u.id} className="app-table-row">
+                                <td className="px-4 py-3 font-semibold text-app-text">
+                                  {u.username}
+                                </td>
+                                <td className="px-4 py-3 text-app-muted">
+                                  {u.isAdmin
+                                    ? "Administrador"
+                                    : operationalRoleLabel(
+                                        getEffectiveOperationalRole(u.id, false, roleMap),
+                                      )}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <span
+                                    className={`text-xs font-semibold ${u.active ? "text-success" : "text-app-muted"}`}
+                                  >
+                                    {t(u.active ? "Activo" : "Desactivado")}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3">
+                                  {!u.isAdmin ? (
+                                    <select
+                                      aria-label={`Perfil operacional de ${u.username}`}
+                                      className="app-select min-h-8 py-1 text-xs"
+                                      disabled={busy}
+                                      value={getEffectiveOperationalRole(u.id, false, roleMap)}
+                                      onChange={(e) =>
+                                        void handleChangeUserOperationalRole(
+                                          u,
+                                          e.target.value as OperationalRole,
+                                        )
+                                      }
+                                    >
+                                      <option value="vendedor">Vendedor</option>
+                                      <option value="armazem_responsavel">Armazenista</option>
+                                    </select>
+                                  ) : (
+                                    <span className="text-xs text-app-muted">—</span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      onClick={() => {
+                                        setEditingUser(u);
+                                        setNewUserOperationalRole(
+                                          getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
+                                        );
+                                        setShowUserForm(true);
+                                      }}
+                                      className="app-secondary-button min-h-8 gap-1.5 px-3 py-1 text-xs"
+                                    >
+                                      <Pencil className="size-3.5 text-app-blue" />
+                                      <span>{t("Editar")}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={u.id === userId}
+                                      onClick={() =>
+                                        setConfirmation({
+                                          message: "Tem a certeza de que pretende eliminar o utilizador " + u.username + "? Esta acção não pode ser desfeita.",
+                                          action: async () => {
+                                            setBusy(true);
+                                            try {
+                                              const { error } = await supabase.functions.invoke("manage-users", { body: { action: "delete", userId: u.id } });
+                                              if (error) throw error;
+                                              toast.success("Utilizador eliminado.");
+                                              await loadData();
+                                            } catch (error) {
+                                              toast.error(error instanceof Error ? error.message : "Não foi possível eliminar o utilizador.");
+                                            } finally {
+                                              setBusy(false);
+                                            }
+                                          },
+                                        })
+                                      }
+                                      className="app-secondary-button min-h-8 gap-1.5 px-3 py-1 text-xs text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40"
+                                      title={u.id === userId ? "Não pode eliminar a sua própria conta" : "Eliminar utilizador"}
+                                    >
+                                      <Trash2 className="size-3.5 text-destructive" />
+                                      <span>{t("Eliminar")}</span>
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                     {showUserForm && (
                       <div
@@ -7636,8 +7887,8 @@ function Workspace() {
                               (canViewFinancials ? 6 : 4) + (showPreInvoiceStock ? 1 : 0);
                             return (
                               <div className="overflow-x-auto">
-                                <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-                                  <thead className="bg-app-shell/60 text-xs font-semibold text-app-muted">
+                                <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                                  <thead className="app-table-head">
                                     <tr>
                                       <th className="border-b border-app-border px-5 py-3 sm:px-6">
                                         Artigo
@@ -8100,16 +8351,16 @@ function Workspace() {
 
                       <div className="app-card overflow-hidden">
                         <div className="overflow-x-auto">
-                          <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-                            <thead className="border-b border-app-border bg-app-shell/40 text-xs font-semibold text-app-muted">
+                          <table className="w-full min-w-[640px] border-collapse text-left text-[13px]">
+                            <thead className="app-table-head">
                               <tr>
-                                <th className="px-5 py-3.5">ID</th>
-                                <th className="px-4 py-3.5">Cliente</th>
-                                <th className="px-4 py-3.5">Estado</th>
+                                <th className="px-4 py-3">ID</th>
+                                <th className="px-4 py-3">Cliente</th>
+                                <th className="px-4 py-3">Estado</th>
                                 {canViewFinancials && (
-                                  <th className="px-4 py-3.5 text-right">Total</th>
+                                  <th className="px-4 py-3 text-right">Total</th>
                                 )}
-                                <th className="px-5 py-3.5 text-center">Ações</th>
+                                <th className="px-4 py-3 text-right">Ações</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-app-border">
@@ -8135,9 +8386,9 @@ function Workspace() {
                                     <tr
                                       key={entry.id}
                                       data-testid={`order-${order.id}`}
-                                      className="transition-colors hover:bg-muted/30"
+                                      className="app-table-row"
                                     >
-                                      <td className="px-5 py-3.5">
+                                      <td className="px-4 py-3.5">
                                         <p className="font-semibold text-app-text tabular-nums">
                                           {displayId}
                                         </p>
@@ -8148,7 +8399,13 @@ function Workspace() {
                                         )}
                                       </td>
                                       <td className="px-4 py-3.5">
-                                        <p className="font-medium text-app-text">{companyName}</p>
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveReportOrderId(order.id)}
+                                          className="app-table-link"
+                                        >
+                                          {companyName}
+                                        </button>
                                         <p className="text-xs text-app-muted tabular-nums">
                                           {orderDateLabel}
                                         </p>
@@ -8174,17 +8431,17 @@ function Workspace() {
                                         </p>
                                       </td>
                                       {canViewFinancials && (
-                                        <td className="px-4 py-4 text-right font-semibold text-app-text tabular-nums">
+                                        <td className="px-4 py-3.5 text-right font-semibold text-app-text tabular-nums">
                                           {formatMzn(total)}
                                         </td>
                                       )}
-                                      <td className="px-5 py-3 text-center">
+                                      <td className="px-4 py-3.5 text-right">
                                         <button
                                           type="button"
                                           aria-label={`Ver relatório ${displayId} de ${companyName}`}
                                           title="Ver relatório"
                                           onClick={() => setActiveReportOrderId(order.id)}
-                                          className="inline-grid size-9 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text"
+                                          className="app-icon-button"
                                         >
                                           <Eye className="size-4" />
                                         </button>
@@ -8206,24 +8463,30 @@ function Workspace() {
                                   <tr
                                     key={entry.id}
                                     data-testid={`visit-report-row-${visit.id}`}
-                                    className="transition-colors hover:bg-muted/30"
+                                    className="app-table-row"
                                   >
-                                    <td className="px-5 py-4 font-medium text-app-text tabular-nums">
+                                    <td className="px-4 py-3.5 font-medium text-app-text tabular-nums">
                                       {displayId}
                                     </td>
-                                    <td className="px-4 py-4">
-                                      <p className="font-medium text-app-text">{companyName}</p>
+                                    <td className="px-4 py-3.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveReportVisitId(visit.id)}
+                                        className="app-table-link"
+                                      >
+                                        {companyName}
+                                      </button>
                                       {parsed.note ? (
                                         <p className="mt-0.5 max-w-md truncate text-xs text-app-muted">
                                           {parsed.note}
                                         </p>
                                       ) : null}
                                     </td>
-                                    <td className="px-4 py-4">
+                                    <td className="px-4 py-3.5">
                                       <span
-                                        className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
+                                        className={`inline-flex rounded-[0.5rem] px-2.5 py-1 text-xs font-semibold ${
                                           parsed.outcome === "reagendar"
-                                            ? "bg-amber-50 text-amber-800"
+                                            ? "bg-warning/15 text-warning-foreground"
                                             : "bg-muted text-app-muted"
                                         }`}
                                       >
@@ -8231,17 +8494,17 @@ function Workspace() {
                                       </span>
                                     </td>
                                     {canViewFinancials && (
-                                      <td className="px-4 py-4 text-right font-medium text-app-muted tabular-nums">
+                                      <td className="px-4 py-3.5 text-right font-medium text-app-muted tabular-nums">
                                         —
                                       </td>
                                     )}
-                                    <td className="px-5 py-3 text-center">
+                                    <td className="px-4 py-3.5 text-right">
                                       <button
                                         type="button"
                                         aria-label={`Ver registo da visita ${displayId} de ${companyName}`}
                                         title="Ver registo (apenas leitura)"
                                         onClick={() => setActiveReportVisitId(visit.id)}
-                                        className="inline-grid size-9 place-items-center rounded-lg text-app-muted transition hover:bg-muted hover:text-app-text"
+                                        className="app-icon-button"
                                       >
                                         <Eye className="size-4" />
                                       </button>

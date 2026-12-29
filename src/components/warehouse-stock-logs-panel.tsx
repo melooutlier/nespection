@@ -179,18 +179,18 @@ export function WarehouseStockLogsPanel({
               type="button"
               disabled={busy}
               onClick={onRefresh}
-              className="app-secondary-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
+              className="app-secondary-button disabled:opacity-50"
             >
               <RefreshCw className="size-3.5" />
               Actualizar
             </button>
           )}
-          <div className="inline-flex flex-wrap rounded-lg border border-app-border bg-card p-1">
+          <div className="inline-flex flex-wrap rounded-[0.625rem] border border-app-border bg-card p-1">
           {canSeeWarehouseQueue && (
             <button
               type="button"
               onClick={() => setTab("warehouse")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold transition ${
                 tab === "warehouse"
                   ? "bg-app-accent text-app-active-foreground"
                   : "text-app-muted hover:text-app-text"
@@ -204,7 +204,7 @@ export function WarehouseStockLogsPanel({
             <button
               type="button"
               onClick={() => setTab("delivery")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold transition ${
                 tab === "delivery"
                   ? "bg-app-accent text-app-active-foreground"
                   : "text-app-muted hover:text-app-text"
@@ -218,7 +218,7 @@ export function WarehouseStockLogsPanel({
             <button
               type="button"
               onClick={() => setTab("stock")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold transition ${
                 tab === "stock"
                   ? "bg-app-accent text-app-active-foreground"
                   : "text-app-muted hover:text-app-text"
@@ -232,7 +232,7 @@ export function WarehouseStockLogsPanel({
             <button
               type="button"
               onClick={() => setTab("logs")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-semibold transition ${
                 tab === "logs"
                   ? "bg-app-accent text-app-active-foreground"
                   : "text-app-muted hover:text-app-text"
@@ -247,110 +247,128 @@ export function WarehouseStockLogsPanel({
       </div>
 
       {tab === "warehouse" && canSeeWarehouseQueue && (
-        <div className="app-card divide-y divide-app-border overflow-hidden">
+        <div className="app-card overflow-hidden">
           {warehouseOrders.length > 0 ? (
-            warehouseOrders.map((order) => {
-              const stage = resolveOrderStage(order.status, order.notes);
-              const { meta } = parseOrderMetaNote(order.notes);
-              const stageDef = getStageDef(stage);
-              const nextStage = getNextStage(stage);
-              const awaitingDispatch =
-                stage === "faturado" && !canAdvanceFromInvoicedToReceived(meta);
-              const canSend = canRoleSendToWarehouse(currentRole, stage, meta);
-              const canAdvance =
-                !awaitingDispatch &&
-                nextStage &&
-                nextStage.id !== "concluido" &&
-                canRoleAdvanceToStage(currentRole, nextStage.id);
-              const companyName = companyMap.get(order.company_id) ?? "Cliente";
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] border-collapse text-left text-sm">
+                <thead className="app-table-head">
+                  <tr>
+                    <th className="px-5 py-3">ID</th>
+                    <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3">Documento</th>
+                    <th className="px-4 py-3">Etapa</th>
+                    <th className="px-4 py-3">Data / Resp.</th>
+                    <th className="px-5 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-app-border">
+                  {warehouseOrders.map((order) => {
+                    const stage = resolveOrderStage(order.status, order.notes);
+                    const { meta } = parseOrderMetaNote(order.notes);
+                    const stageDef = getStageDef(stage);
+                    const nextStage = getNextStage(stage);
+                    const awaitingDispatch =
+                      stage === "faturado" && !canAdvanceFromInvoicedToReceived(meta);
+                    const canSend = canRoleSendToWarehouse(currentRole, stage, meta);
+                    const canAdvance =
+                      !awaitingDispatch &&
+                      nextStage &&
+                      nextStage.id !== "concluido" &&
+                      canRoleAdvanceToStage(currentRole, nextStage.id);
+                    const companyName = companyMap.get(order.company_id) ?? "Cliente";
 
-              return (
-                <div
-                  key={order.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenOrder(order.id)}
-                        className="font-bold text-app-text hover:text-success tabular-nums"
-                      >
-                        {getOrderDisplayId(order)}
-                      </button>
-                      <span className="font-semibold text-app-text">{companyName}</span>
-                      <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
-                      </span>
-                      {meta.invoiceNumber && (
-                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
-                          {meta.invoiceNumber}
-                        </span>
-                      )}
-                      {awaitingDispatch ? (
-                        <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          Aguarda envio ao Armazém
-                        </span>
-                      ) : stage === "faturado" && meta.sentToWarehouseAt ? (
-                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                          Enviada ao Armazém
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 text-xs text-app-muted">
-                      {new Date(order.created_at).toLocaleString("pt-MZ")} · {stageDef.description}
-                      {meta.assignedWarehouseUserName
-                        ? ` · Resp.: ${meta.assignedWarehouseUserName}`
-                        : ""}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenOrder(order.id)}
-                      className="app-secondary-button min-h-9 px-3 text-xs"
-                    >
-                      Ver timeline
-                    </button>
-                    {canSend && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void onSendToWarehouse(order)}
-                        className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
-                      >
-                        <Warehouse className="size-3.5" />
-                        Enviar ao Armazém
-                      </button>
-                    )}
-                    {nextStage && canAdvance && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void onAdvanceOrderStage(order, nextStage.id, "")}
-                        className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
-                      >
-                        <Send className="size-3.5" />
-                        {nextStage.label}
-                      </button>
-                    )}
-                    {stage === "saiu_entrega" &&
-                      canRoleAdvanceToStage(currentRole, "concluido") && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => onOpenOrder(order.id)}
-                          className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
-                        >
-                          <Truck className="size-3.5" />
-                          Confirmar Entrega
-                        </button>
-                      )}
-                  </div>
-                </div>
-              );
-            })
+                    return (
+                      <tr key={order.id} className="app-table-row">
+                        <td className="px-5 py-3.5 font-semibold text-app-text tabular-nums">
+                          {getOrderDisplayId(order)}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenOrder(order.id)}
+                            className="app-table-link text-sm"
+                          >
+                            {companyName}
+                          </button>
+                          <p className="mt-0.5 text-xs text-app-muted">{stageDef.description}</p>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium text-app-text tabular-nums">
+                          {meta.invoiceNumber ?? "—"}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="text-xs font-semibold text-app-text">
+                            {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                          </p>
+                          {awaitingDispatch ? (
+                            <p className="text-xs text-warning-foreground">
+                              Aguarda envio ao armazém
+                            </p>
+                          ) : stage === "faturado" && meta.sentToWarehouseAt ? (
+                            <p className="text-xs text-success">Enviada ao armazém</p>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-app-muted tabular-nums">
+                          <p>{new Date(order.created_at).toLocaleDateString("pt-MZ")}</p>
+                          <p>
+                            {meta.assignedWarehouseUserName
+                              ? meta.assignedWarehouseUserName
+                              : new Date(order.created_at).toLocaleTimeString("pt-MZ", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}
+                          </p>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenOrder(order.id)}
+                              className="app-secondary-button min-h-9 px-3 text-xs"
+                            >
+                              Ver timeline
+                            </button>
+                            {canSend && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void onSendToWarehouse(order)}
+                                className="app-button min-h-9 px-3 text-xs"
+                              >
+                                <Warehouse className="size-3.5" />
+                                Enviar ao Armazém
+                              </button>
+                            )}
+                            {nextStage && canAdvance && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void onAdvanceOrderStage(order, nextStage.id, "")}
+                                className="app-button min-h-9 px-3 text-xs"
+                              >
+                                <Send className="size-3.5" />
+                                {nextStage.label}
+                              </button>
+                            )}
+                            {stage === "saiu_entrega" &&
+                              canRoleAdvanceToStage(currentRole, "concluido") && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => onOpenOrder(order.id)}
+                                  className="app-button min-h-9 px-3 text-xs"
+                                >
+                                  <Truck className="size-3.5" />
+                                  Confirmar Entrega
+                                </button>
+                              )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <div className="space-y-1.5 px-5 py-12 text-center text-sm text-app-muted">
               <p className="font-medium text-app-text">
@@ -361,7 +379,7 @@ export function WarehouseStockLogsPanel({
                 <span className="font-semibold">«Enviar ao Armazém»</span>.
               </p>
               {awaitingAdminCount > 0 && (
-                <p className="text-xs font-medium text-amber-700">
+                <p className="text-xs font-medium text-warning-foreground">
                   {awaitingAdminCount === 1
                     ? "Existe 1 encomenda ainda nas etapas 01–04 a aguardar envio pelo Administrador."
                     : `Existem ${awaitingAdminCount} encomendas ainda nas etapas 01–04 a aguardar envio pelo Administrador.`}
@@ -373,62 +391,78 @@ export function WarehouseStockLogsPanel({
       )}
 
       {tab === "delivery" && canSeeDeliveryQueue && (
-        <div className="app-card divide-y divide-app-border overflow-hidden">
+        <div className="app-card overflow-hidden">
           {deliveryOrders.length > 0 ? (
-            deliveryOrders.map((order) => {
-              const stage = resolveOrderStage(order.status, order.notes);
-              const { meta } = parseOrderMetaNote(order.notes);
-              const stageDef = getStageDef(stage);
-              const companyName = companyMap.get(order.company_id) ?? "Cliente";
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[700px] border-collapse text-left text-sm">
+                <thead className="app-table-head">
+                  <tr>
+                    <th className="px-5 py-3">ID</th>
+                    <th className="px-4 py-3">Cliente</th>
+                    <th className="px-4 py-3">Estado</th>
+                    <th className="px-4 py-3">Confirmação</th>
+                    <th className="px-5 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-app-border">
+                  {deliveryOrders.map((order) => {
+                    const stage = resolveOrderStage(order.status, order.notes);
+                    const { meta } = parseOrderMetaNote(order.notes);
+                    const stageDef = getStageDef(stage);
+                    const companyName = companyMap.get(order.company_id) ?? "Cliente";
 
-              return (
-                <div
-                  key={order.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onOpenOrder(order.id)}
-                        className="font-bold text-app-text hover:text-success tabular-nums"
-                      >
-                        {getOrderDisplayId(order)}
-                      </button>
-                      <span className="font-semibold text-app-text">{companyName}</span>
-                      <span
-                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                          stage === "concluido"
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-sky-200 bg-sky-50 text-sky-800"
-                        }`}
-                      >
-                        {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-app-muted">
-                      {meta.assignedDeliveryUserName
-                        ? `Equipa: ${meta.assignedDeliveryUserName} · `
-                        : ""}
-                      {meta.deliveryConfirmation
-                        ? `Recebido por ${meta.deliveryConfirmation.receivedBy} em ${new Date(meta.deliveryConfirmation.confirmedAt).toLocaleString("pt-MZ")}`
-                        : "Pronta para confirmação de entrega"}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenOrder(order.id)}
-                    className={
-                      stage === "saiu_entrega"
-                        ? "app-button min-h-9 px-3 text-xs"
-                        : "app-secondary-button min-h-9 px-3 text-xs"
-                    }
-                  >
-                    {stage === "saiu_entrega" ? "Confirmar Entrega" : "Ver detalhe"}
-                  </button>
-                </div>
-              );
-            })
+                    return (
+                      <tr key={order.id} className="app-table-row">
+                        <td className="px-5 py-3.5 font-semibold text-app-text tabular-nums">
+                          {getOrderDisplayId(order)}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenOrder(order.id)}
+                            className="app-table-link text-sm"
+                          >
+                            {companyName}
+                          </button>
+                          {meta.assignedDeliveryUserName && (
+                            <p className="mt-0.5 text-xs text-app-muted">
+                              Equipa: {meta.assignedDeliveryUserName}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span
+                            className={`text-xs font-semibold ${
+                              stage === "concluido" ? "text-success" : "text-app-text"
+                            }`}
+                          >
+                            {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-app-muted tabular-nums">
+                          {meta.deliveryConfirmation
+                            ? `${meta.deliveryConfirmation.receivedBy} · ${new Date(meta.deliveryConfirmation.confirmedAt).toLocaleString("pt-MZ")}`
+                            : "Pronta para confirmação"}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => onOpenOrder(order.id)}
+                            className={
+                              stage === "saiu_entrega"
+                                ? "app-button min-h-9 px-3 text-xs"
+                                : "app-secondary-button min-h-9 px-3 text-xs"
+                            }
+                          >
+                            {stage === "saiu_entrega" ? "Confirmar Entrega" : "Ver detalhe"}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <div className="px-5 py-12 text-center text-sm text-app-muted">
               Não existem encomendas atribuídas para entrega neste momento.
@@ -458,7 +492,7 @@ export function WarehouseStockLogsPanel({
           <div className="app-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] border-collapse text-left text-sm">
-                <thead className="border-b border-app-border bg-app-shell/40 text-xs font-semibold text-app-muted">
+                <thead className="app-table-head">
                   <tr>
                     <th className="px-5 py-3">Produto</th>
                     <th className="px-4 py-3">Estado atual</th>
@@ -583,7 +617,7 @@ export function WarehouseStockLogsPanel({
           <div className="app-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] border-collapse text-left text-xs">
-                <thead className="border-b border-app-border bg-app-shell/40 font-semibold text-app-muted">
+                <thead className="app-table-head">
                   <tr>
                     <th className="px-5 py-3">Data / Hora</th>
                     <th className="px-4 py-3">Utilizador</th>
