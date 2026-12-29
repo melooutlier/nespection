@@ -2533,11 +2533,14 @@ function Workspace() {
       if (nextStage === "faturado") {
         const itemsForOrder = orderItems.filter((item) => item.order_id === order.id);
         if (itemsForOrder.length > 0) {
-          const latestStockMap = loadStockMap();
-          const deduction = deductOrderItemsFromStock(latestStockMap, itemsForOrder, nowIso);
+          const deduction = deductOrderItemsFromStock(stockMap, itemsForOrder, nowIso);
           if (deduction.changedCount > 0) {
-            saveStockMap(deduction.nextStockMap);
-            setStockMap(deduction.nextStockMap);
+            const stockRecords = Object.entries(deduction.nextStockMap).map(([productId, record]) => ({
+              productId, quantity: record.quantity, lowThreshold: record.lowThreshold,
+            }));
+            const savedStock = await saveProductStockServer({ data: { records: stockRecords } });
+            if (savedStock.mode === "server") await refreshStock();
+            else { saveStockMap(deduction.nextStockMap); setStockMap(deduction.nextStockMap); }
             appendLog(
               "stock",
               "Stock deduzido por faturação",
