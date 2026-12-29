@@ -702,11 +702,18 @@ function Workspace() {
     const latestStockMap = loadStockMap();
     setStockMap(latestStockMap);
     const existingQty = cart.find((item) => item.product.id === product.id)?.quantity ?? 0;
+    const stockRecord = latestStockMap[product.id];
     const stockCheck = checkProductStockForQuantity({
-      record: latestStockMap[product.id],
+      record: stockRecord,
       requestedQuantity: existingQty + 1,
       canViewExactQuantity: canViewExactStock,
     });
+    if (stockRecord && stockRecord.quantity <= 0 && existingQty === 0) {
+      const confirmed = window.confirm(
+        `ATENÇÃO: ${product.name} está sem stock (0 unidades).\n\nPode continuar com a encomenda se o cliente aceitar aguardar pela reposição. Confirme a previsão de chegada antes de avançar.\n\nPretende incluir este produto na encomenda?`,
+      );
+      if (!confirmed) return;
+    }
     if (!stockCheck.allowed) {
       toast.error(stockCheck.reason ?? "Quantidade indisponível em stock.");
       return;
@@ -4064,7 +4071,7 @@ function Workspace() {
                           });
                           const isOutOfStock = stockInfo.tone === "out";
                           const atStockLimit = !isOutOfStock && !nextQtyCheck.allowed;
-                          const showStockBadge = stockInfo.tone !== "unset" || canViewExactStock;
+                          const showStockBadge = true;
                           const canSelectClient =
                             Boolean(pendingOrderCompanyName.trim()) ||
                             canStartOrder(companyId, companies);
@@ -4176,7 +4183,7 @@ function Workspace() {
                                           : `Adicionar ${product.name}`
                                     }
                                     aria-label={`Adicionar ${product.name}`}
-                                    disabled={!canSelectClient || isOutOfStock || atStockLimit}
+                                    disabled={!canSelectClient || atStockLimit}
                                     onClick={() => addToCart(product)}
                                     className="size-7 shrink-0 rounded-md p-0 text-base disabled:opacity-40"
                                   >
