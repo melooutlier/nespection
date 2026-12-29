@@ -511,4 +511,77 @@ describe("operations-platform domain helpers & RBAC", () => {
       { productId: "p_low", productName: "Óleo", requested: 6, available: 4 },
     ]);
   });
+
+  it("allows Armazenista to receive and advance through stages 05-09 after atomic invoice+warehouse dispatch", () => {
+    const dispatchedAt = "2026-12-29T08:00:00.000Z";
+    const encoded = encodeOrderMetaNote(
+      {
+        stage: "faturado",
+        invoiceNumber: "FT 2026/0042",
+        sentToWarehouseAt: dispatchedAt,
+        sentToWarehouseBy: "admin",
+        timeline: [
+          {
+            id: "ev_inv",
+            stage: "faturado",
+            at: dispatchedAt,
+            actorName: "admin",
+            actorRole: "admin",
+            actionType: "transicao",
+          },
+          {
+            id: "ev_wh",
+            stage: "faturado",
+            at: dispatchedAt,
+            actorName: "admin",
+            actorRole: "admin",
+            actionType: "envio_armazem",
+            note: "Envio explícito para o armazém confirmado",
+          },
+        ],
+      },
+      "Entregar na receção lateral",
+    );
+
+    const parsed = parseOrderMetaNote(encoded);
+    expect(parsed.visibleNote).toBe("Entregar na receção lateral");
+    expect(parsed.meta.invoiceNumber).toBe("FT 2026/0042");
+    expect(parsed.meta.sentToWarehouseAt).toBe(dispatchedAt);
+    expect(parsed.meta.timeline).toHaveLength(2);
+    expect(parsed.meta.timeline?.[1]?.actionType).toBe("envio_armazem");
+    expect(canAdvanceFromInvoicedToReceived(parsed.meta)).toBe(true);
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "u_armazem",
+        order: { created_by: "u_vendedor", status: "submitted", notes: encoded },
+      }),
+    ).toBe(true);
+
+    for (const stage of [
+      "recebido_armazem",
+      "em_preparacao",
+      "pronto_entrega",
+      "saiu_entrega",
+      "concluido",
+    ] as const) {
+      expect(canRoleAdvanceToStage("armazem_responsavel", stage)).toBe(true);
+    }
+
+    // Without sentToWarehouseAt, order remains hidden and blocked for Armazenista
+    const notDispatched = encodeOrderMetaNote(
+      { stage: "faturado", invoiceNumber: "FT 2026/0043" },
+      "",
+    );
+    const parsedNotDispatched = parseOrderMetaNote(notDispatched);
+    expect(canAdvanceFromInvoicedToReceived(parsedNotDispatched.meta)).toBe(false);
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "u_armazem",
+        order: { created_by: "u_vendedor", status: "submitted", notes: notDispatched },
+      }),
+    ).toBe(false);
+  });
 });
+

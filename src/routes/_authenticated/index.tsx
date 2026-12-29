@@ -218,7 +218,6 @@ function Workspace() {
   const recordOrderExceptionServer = useServerFn(recordOrderExceptionFn);
   const updateExpectedDeliveryServer = useServerFn(updateExpectedDeliveryFn);
   const historyFilter = orderSearch.orderCompany ?? "all";
-  const historyDate = orderSearch.orderDate ?? orderDay();
   const historyStatus = orderSearch.orderStatus ?? "all";
   const [userId, setUserId] = useState("");
   const [username, setUsername] = useState("Utilizador");
@@ -2180,6 +2179,12 @@ function Workspace() {
     setRoleMap(loadOperationalRoleMap());
     setStockMap(loadStockMap());
     setAuditLogs(loadAuditLogs());
+    const syncLocalState = () => {
+      void refreshOrders();
+      setStockMap(loadStockMap());
+      setAuditLogs(loadAuditLogs());
+      setRoleMap(loadOperationalRoleMap());
+    };
     const handleStorageSync = (event: StorageEvent) => {
       if (!event.key || event.key === "nespection_mock_db_v1") {
         void refreshOrders();
@@ -2194,8 +2199,19 @@ function Workspace() {
         setRoleMap(loadOperationalRoleMap());
       }
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncLocalState();
+      }
+    };
     window.addEventListener("storage", handleStorageSync);
-    return () => window.removeEventListener("storage", handleStorageSync);
+    window.addEventListener("focus", syncLocalState);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("storage", handleStorageSync);
+      window.removeEventListener("focus", syncLocalState);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [refreshOrders]);
 
   useEffect(() => {
@@ -2228,6 +2244,8 @@ function Workspace() {
   }, [userId, isAdmin, getMyPermissionsServer, listOperationalRolesServer]);
 
   const currentOperationalRole = getEffectiveOperationalRole(userId, isAdmin, roleMap);
+  const historyDate =
+    orderSearch.orderDate ?? (isWarehouseRole(currentOperationalRole) ? "" : orderDay());
   const canViewExactStock = isAdmin || isWarehouseRole(currentOperationalRole);
   const canViewFinancials = canRoleViewFinancials(currentOperationalRole);
 
@@ -2290,6 +2308,23 @@ function Workspace() {
     [chronologicalOrderIds],
   );
 
+  const fetchLatestOrderRow = useCallback(
+    async (order: Order): Promise<Order> => {
+      try {
+        const { data, error } = await supabase
+          .from("orders")
+          .select("*")
+          .eq("id", order.id)
+          .maybeSingle();
+        if (!error && data) return data;
+      } catch {
+        // Fallback to local snapshot when offline or transient failure
+      }
+      return orders.find((entry) => entry.id === order.id) ?? order;
+    },
+    [orders],
+  );
+
   async function handleAdvanceOrderStage(
     order: Order,
     nextStage: OrderStageId,
@@ -2299,14 +2334,17 @@ function Workspace() {
       invoiceNumber?: string | undefined;
       assignedDeliveryUserId?: string | undefined;
       assignedDeliveryUserName?: string | undefined;
+      sendToWarehouse?: boolean | undefined;
     },
   ) {
     setBusy(true);
     try {
-      const latestOrder = orders.find((entry) => entry.id === order.id) ?? order;
+      const latestOrder = await fetchLatestOrderRow(order);
       const nowIso = new Date().toISOString();
       const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
       const nextDef = getStageDef(nextStage);
+      const shouldSendToWarehouse =
+        Boolean(options?.sendToWarehouse) && nextStage === "faturado" && isAdmin;
 
       if (!canRoleAdvanceToStage(currentOperationalRole, nextStage)) {
         throw new Error("O seu perfil não tem permissão para executar esta etapa.");
@@ -2337,10 +2375,23 @@ function Workspace() {
 
       let updatedOrderRow: Order;
       let invoiceNumber = meta.invoiceNumber;
+      let didSendToWarehouse = false;
 
       if (serverResult.mode === "server") {
         updatedOrderRow = serverResult.order;
         invoiceNumber = serverResult.invoiceNumber ?? meta.invoiceNumber;
+        if (shouldSendToWarehouse) {
+          const dispatchResult = await sendOrderToWarehouseServer({
+            data: {
+              orderId: updatedOrderRow.id,
+              ...(note.trim() ? { note: note.trim() } : {}),
+            },
+          });
+          if (dispatchResult.mode === "server") {
+            updatedOrderRow = dispatchResult.order;
+            didSendToWarehouse = true;
+          }
+        }
       } else {
         if (nextStage === "faturado") {
           const candidateRef = (
@@ -2357,10 +2408,43 @@ function Workspace() {
           invoiceNumber = candidateRef;
         }
 
+        const nextTimeline: OrderMeta["timeline"] = [
+          ...(meta.timeline ?? []),
+          {
+            id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            stage: nextStage,
+            at: nowIso,
+            actorName: username || "Utilizador",
+            actorRole: currentOperationalRole,
+            actionType: "transicao",
+            ...(note.trim() ? { note: note.trim() } : {}),
+          },
+        ];
+        if (shouldSendToWarehouse) {
+          didSendToWarehouse = true;
+          nextTimeline.push({
+            id: `ev_${Date.now()}_w_${Math.random().toString(36).slice(2, 6)}`,
+            stage: "faturado",
+            at: nowIso,
+            actorName: username || "Administrador",
+            actorRole: currentOperationalRole,
+            actionType: "envio_armazem",
+            note: ["Envio explícito para o armazém confirmado", note.trim() || null]
+              .filter(Boolean)
+              .join(" · "),
+          });
+        }
+
         const nextMeta: OrderMeta = {
           ...meta,
           stage: nextStage,
           ...(invoiceNumber ? { invoiceNumber } : {}),
+          ...(shouldSendToWarehouse
+            ? {
+                sentToWarehouseAt: nowIso,
+                sentToWarehouseBy: username || "Administrador",
+              }
+            : {}),
           ...(options?.expectedDeliveryDate
             ? { expectedDeliveryDate: options.expectedDeliveryDate }
             : {}),
@@ -2370,18 +2454,7 @@ function Workspace() {
                 assignedDeliveryUserName: options.assignedDeliveryUserName,
               }
             : {}),
-          timeline: [
-            ...(meta.timeline ?? []),
-            {
-              id: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-              stage: nextStage,
-              at: nowIso,
-              actorName: username || "Utilizador",
-              actorRole: currentOperationalRole,
-              actionType: "transicao",
-              ...(note.trim() ? { note: note.trim() } : {}),
-            },
-          ],
+          timeline: nextTimeline,
         };
         const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
         const { data: persisted, error } = await supabase
@@ -2458,8 +2531,21 @@ function Workspace() {
         getGlobalOrderDisplayId(order),
         note.trim() || nextDef.description,
       );
-      toast.success(`Encomenda actualizada para: ${nextDef.label}.`);
+      if (didSendToWarehouse) {
+        appendLog(
+          "armazem",
+          "Encomenda enviada ao Armazém",
+          invoiceNumber ?? getGlobalOrderDisplayId(order),
+          "Disponível para receção",
+        );
+        toast.success(
+          "Encomenda faturada e enviada para o armazém — já disponível para o Armazenista.",
+        );
+      } else {
+        toast.success(`Encomenda actualizada para: ${nextDef.label}.`);
+      }
     } catch (error) {
+      void refreshOrders();
       toast.error(
         error instanceof Error ? error.message : "Não foi possível actualizar o estado da encomenda.",
       );
@@ -2474,15 +2560,16 @@ function Workspace() {
       if (!isAdmin) throw new Error("Apenas o Administrador pode devolver/rejeitar encomendas.");
       const cleanReason = reason.trim();
       if (!cleanReason) throw new Error("Indique o motivo da devolução.");
+      const latestOrder = await fetchLatestOrderRow(order);
       const serverResult = await rejectOrderServer({
-        data: { orderId: order.id, reason: cleanReason },
+        data: { orderId: latestOrder.id, reason: cleanReason },
       });
       let updatedRow: Order;
       if (serverResult.mode === "server") {
         updatedRow = serverResult.order;
       } else {
         const nowIso = new Date().toISOString();
-        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
         const nextMeta: OrderMeta = {
           ...meta,
           stage: "pendente_primavera",
@@ -2516,16 +2603,22 @@ function Workspace() {
         const { error } = await supabase
           .from("orders")
           .update({ notes: encodedNotes, status: "submitted", updated_at: nowIso })
-          .eq("id", order.id);
+          .eq("id", latestOrder.id);
         if (error) throw error;
-        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+        updatedRow = { ...latestOrder, notes: encodedNotes, updated_at: nowIso };
       }
       setOrders((current) =>
-        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+        current.map((entry) => (entry.id === latestOrder.id ? updatedRow : entry)),
       );
-      appendLog("encomenda", "Encomenda devolvida ao Primavera", getGlobalOrderDisplayId(order), cleanReason);
+      appendLog(
+        "encomenda",
+        "Encomenda devolvida ao Primavera",
+        getGlobalOrderDisplayId(latestOrder),
+        cleanReason,
+      );
       toast.success("Encomenda devolvida ao vendedor com o motivo registado.");
     } catch (error) {
+      void refreshOrders();
       toast.error(error instanceof Error ? error.message : "Não foi possível devolver a encomenda.");
     } finally {
       setBusy(false);
@@ -2541,7 +2634,7 @@ function Workspace() {
     setBusy(true);
     try {
       if (!isAdmin) throw new Error("Apenas o Administrador pode enviar encomendas ao armazém.");
-      const latestOrder = orders.find((entry) => entry.id === order.id) ?? order;
+      const latestOrder = await fetchLatestOrderRow(order);
       const serverResult = await sendOrderToWarehouseServer({
         data: {
           orderId: latestOrder.id,
@@ -2609,6 +2702,7 @@ function Workspace() {
       );
       toast.success("Encomenda enviada para o armazém — já disponível para o Armazenista.");
     } catch (error) {
+      void refreshOrders();
       toast.error(error instanceof Error ? error.message : "Não foi possível enviar para o armazém.");
     } finally {
       setBusy(false);
@@ -2631,9 +2725,10 @@ function Workspace() {
       if (!canRoleAdvanceToStage(currentOperationalRole, "concluido")) {
         throw new Error("O seu perfil não pode confirmar entregas.");
       }
+      const latestOrder = await fetchLatestOrderRow(order);
       const serverResult = await confirmOrderDeliveryServer({
         data: {
-          orderId: order.id,
+          orderId: latestOrder.id,
           receivedBy: payload.receivedBy,
           confirmedAt: payload.confirmedAt,
           condition: payload.condition,
@@ -2645,7 +2740,7 @@ function Workspace() {
         updatedRow = serverResult.order;
       } else {
         const nowIso = new Date().toISOString();
-        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
         const nextExceptions = [...(meta.exceptions ?? [])];
         if (payload.condition !== "completa") {
           nextExceptions.push({
@@ -2692,21 +2787,27 @@ function Workspace() {
         const { error } = await supabase
           .from("orders")
           .update({ notes: encodedNotes, status: "completed", updated_at: nowIso })
-          .eq("id", order.id);
+          .eq("id", latestOrder.id);
         if (error) throw error;
-        updatedRow = { ...order, notes: encodedNotes, status: "completed", updated_at: nowIso };
+        updatedRow = {
+          ...latestOrder,
+          notes: encodedNotes,
+          status: "completed",
+          updated_at: nowIso,
+        };
       }
       setOrders((current) =>
-        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+        current.map((entry) => (entry.id === latestOrder.id ? updatedRow : entry)),
       );
       appendLog(
         "entrega",
         `Entrega confirmada (${deliveryConditionLabel(payload.condition)})`,
-        getGlobalOrderDisplayId(order),
+        getGlobalOrderDisplayId(latestOrder),
         `Recebido por ${payload.receivedBy}`,
       );
       toast.success("Entrega confirmada e encomenda concluída.");
     } catch (error) {
+      void refreshOrders();
       toast.error(error instanceof Error ? error.message : "Não foi possível confirmar a entrega.");
     } finally {
       setBusy(false);
@@ -2722,16 +2823,17 @@ function Workspace() {
     try {
       const cleanReason = reason.trim();
       if (!cleanReason) throw new Error("Descreva o motivo da exceção.");
+      const latestOrder = await fetchLatestOrderRow(order);
       const serverResult = await recordOrderExceptionServer({
-        data: { orderId: order.id, type, reason: cleanReason },
+        data: { orderId: latestOrder.id, type, reason: cleanReason },
       });
       let updatedRow: Order;
       if (serverResult.mode === "server") {
         updatedRow = serverResult.order;
       } else {
         const nowIso = new Date().toISOString();
-        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
-        const currentStage = resolveOrderStage(order.status, order.notes);
+        const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
+        const currentStage = resolveOrderStage(latestOrder.status, latestOrder.notes);
         const nextMeta: OrderMeta = {
           ...meta,
           exceptions: [
@@ -2763,16 +2865,22 @@ function Workspace() {
         const { error } = await supabase
           .from("orders")
           .update({ notes: encodedNotes, updated_at: nowIso })
-          .eq("id", order.id);
+          .eq("id", latestOrder.id);
         if (error) throw error;
-        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+        updatedRow = { ...latestOrder, notes: encodedNotes, updated_at: nowIso };
       }
       setOrders((current) =>
-        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+        current.map((entry) => (entry.id === latestOrder.id ? updatedRow : entry)),
       );
-      appendLog("encomenda", `Exceção: ${exceptionTypeLabel(type)}`, getGlobalOrderDisplayId(order), cleanReason);
+      appendLog(
+        "encomenda",
+        `Exceção: ${exceptionTypeLabel(type)}`,
+        getGlobalOrderDisplayId(latestOrder),
+        cleanReason,
+      );
       toast.success("Exceção registada no histórico da encomenda.");
     } catch (error) {
+      void refreshOrders();
       toast.error(error instanceof Error ? error.message : "Não foi possível registar a exceção.");
     } finally {
       setBusy(false);
@@ -2782,15 +2890,16 @@ function Workspace() {
   async function handleUpdateExpectedDelivery(order: Order, date: string) {
     setBusy(true);
     try {
+      const latestOrder = await fetchLatestOrderRow(order);
       const serverResult = await updateExpectedDeliveryServer({
-        data: { orderId: order.id, date },
+        data: { orderId: latestOrder.id, date },
       });
       let updatedRow: Order;
       if (serverResult.mode === "server") {
         updatedRow = serverResult.order;
       } else {
         const nowIso = new Date().toISOString();
-        const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+        const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
         const nextMeta: OrderMeta = {
           ...meta,
           expectedDeliveryDate: date || undefined,
@@ -2799,21 +2908,22 @@ function Workspace() {
         const { error } = await supabase
           .from("orders")
           .update({ notes: encodedNotes, updated_at: nowIso })
-          .eq("id", order.id);
+          .eq("id", latestOrder.id);
         if (error) throw error;
-        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+        updatedRow = { ...latestOrder, notes: encodedNotes, updated_at: nowIso };
       }
       setOrders((current) =>
-        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+        current.map((entry) => (entry.id === latestOrder.id ? updatedRow : entry)),
       );
       appendLog(
         "encomenda",
         "Data prevista de entrega definida",
-        getGlobalOrderDisplayId(order),
+        getGlobalOrderDisplayId(latestOrder),
         date || "Removida",
       );
       toast.success("Data prevista de entrega guardada.");
     } catch (error) {
+      void refreshOrders();
       toast.error(
         error instanceof Error ? error.message : "Não foi possível guardar a data prevista.",
       );
@@ -2846,9 +2956,25 @@ function Workspace() {
     if (nextRole === "admin") return;
     setBusy(true);
     try {
+      const { error: manageError } = await supabase.functions.invoke("manage-users", {
+        body: {
+          action: "update",
+          userId: targetUser.id,
+          username: targetUser.username,
+          isAdmin: targetUser.isAdmin,
+          active: targetUser.active,
+          operationalRole: nextRole,
+        },
+      });
+      if (manageError) throw manageError;
       const serverResult = await setUserOperationalRoleServer({
         data: { targetUserId: targetUser.id, operationalRole: nextRole },
       });
+      setUsers((current) =>
+        current.map((entry) =>
+          entry.id === targetUser.id ? { ...entry, operationalRole: nextRole } : entry,
+        ),
+      );
       setRoleMap((current) => {
         const next = { ...current, [targetUser.id]: nextRole };
         saveOperationalRoleMap(next);

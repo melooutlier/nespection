@@ -56,6 +56,7 @@ interface OrderWorkflowTimelineProps {
       invoiceNumber?: string | undefined;
       assignedDeliveryUserId?: string | undefined;
       assignedDeliveryUserName?: string | undefined;
+      sendToWarehouse?: boolean | undefined;
     },
   ) => Promise<void>;
   onRejectOrder: (reason: string) => Promise<void>;
@@ -153,7 +154,7 @@ export function OrderWorkflowTimeline({
   const liveCurrentDwell =
     currentStage === "concluido" ? null : formatDurationBetween(lastEventAt, nowIso);
 
-  const handleAdvanceClick = async () => {
+  const handleAdvanceClick = async (sendToWarehouse = false) => {
     if (!nextStage) return;
     if (nextStage.id === "faturado") {
       const trimmedRef = invoiceRef.trim();
@@ -169,6 +170,7 @@ export function OrderWorkflowTimeline({
       await onAdvanceStage(nextStage.id, stepNote, {
         expectedDeliveryDate: deliveryDate || undefined,
         invoiceNumber: trimmedRef,
+        sendToWarehouse,
       });
       setStepNote("");
       return;
@@ -306,6 +308,9 @@ export function OrderWorkflowTimeline({
             {meta.sentToWarehouseBy ? ` por ${meta.sentToWarehouseBy}` : ""}.
             {meta.assignedWarehouseUserName
               ? ` Responsável atribuído: ${meta.assignedWarehouseUserName}.`
+              : ""}
+            {currentStage === "faturado"
+              ? " Disponível para o Armazenista avançar para 05 - Recebido."
               : ""}
           </span>
         </div>
@@ -550,17 +555,40 @@ export function OrderWorkflowTimeline({
                       placeholder="Observação ou motivo de atraso (opcional)..."
                       className="app-input min-w-[200px] flex-1 py-2 text-xs"
                     />
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAdvanceClick()}
-                      className="app-button min-h-9 gap-1.5 px-3.5 text-xs disabled:opacity-50"
-                    >
-                      <Send className="size-3.5" />
-                      {nextStage.id === "faturado"
-                        ? "Aprovar e Faturar"
-                        : `Avançar: ${nextStage.label}`}
-                    </button>
+                    {nextStage.id === "faturado" && currentRole === "admin" ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleAdvanceClick(true)}
+                          className="app-button min-h-9 gap-1.5 px-3.5 text-xs disabled:opacity-50"
+                        >
+                          <Warehouse className="size-3.5" />
+                          Faturar e Enviar ao Armazém
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleAdvanceClick(false)}
+                          className="app-secondary-button min-h-9 gap-1.5 px-3.5 text-xs disabled:opacity-50"
+                        >
+                          <Send className="size-3.5" />
+                          Aprovar e Faturar
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleAdvanceClick(false)}
+                        className="app-button min-h-9 gap-1.5 px-3.5 text-xs disabled:opacity-50"
+                      >
+                        <Send className="size-3.5" />
+                        {nextStage.id === "faturado"
+                          ? "Aprovar e Faturar"
+                          : `Avançar: ${nextStage.label}`}
+                      </button>
+                    )}
                     {canReject && (
                       <button
                         type="button"

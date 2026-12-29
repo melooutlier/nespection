@@ -335,6 +335,18 @@ export function WarehouseStockLogsPanel({
                         {nextStage.label}
                       </button>
                     )}
+                    {stage === "saiu_entrega" &&
+                      canRoleAdvanceToStage(currentRole, "concluido") && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onOpenOrder(order.id)}
+                          className="app-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
+                        >
+                          <Truck className="size-3.5" />
+                          Confirmar Entrega
+                        </button>
+                      )}
                   </div>
                 </div>
               );
