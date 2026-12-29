@@ -662,10 +662,10 @@ export function getStockVisibility(
   // Vendedor visibility rule: hide exact quantities in normal stock!
   if (qty <= 0) {
     return {
-      label: "Indisponível",
+      label: "Restam 0 unidades",
       tone: "out",
-      showExactQuantity: false,
-      quantity: null,
+      showExactQuantity: true,
+      quantity: 0,
       lowThreshold: threshold,
     };
   }
