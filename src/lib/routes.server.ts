@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Tables } from "@/integrations/supabase/types";
 import { toRouteStopStatus } from "./domain-architecture";
-import { normalizeOperationalRole } from "./operations-platform";
+import { canBeAssignedToRoute, normalizeOperationalRole } from "./operations-platform";
 
 export interface SaveRouteStopsOrderInput {
   routeId: string;
@@ -101,7 +101,7 @@ export async function createOrUpdateRouteOnServer(
     targetAuth.user.app_metadata?.["operational_role"],
     false,
   );
-  if (assignedRole !== "vendedor") {
+  if (!canBeAssignedToRoute(assignedRole)) {
     throw new Error("Apenas utilizadores com o perfil Vendedor podem ser responsáveis pelas rotas e visitas.");
   }
 
