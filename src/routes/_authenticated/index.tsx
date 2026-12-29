@@ -64,6 +64,7 @@ import {
   confirmOrderDeliveryFn,
   getMyPermissionsFn,
   listOperationalRolesFn,
+  listOperationalOrdersFn,
   recordOrderExceptionFn,
   rejectOrderFn,
   sendOrderToWarehouseFn,
@@ -210,6 +211,7 @@ function Workspace() {
   const rescheduleVisitServer = useServerFn(rescheduleVisitFn);
   const getMyPermissionsServer = useServerFn(getMyPermissionsFn);
   const listOperationalRolesServer = useServerFn(listOperationalRolesFn);
+  const listOperationalOrdersServer = useServerFn(listOperationalOrdersFn);
   const setUserOperationalRoleServer = useServerFn(setUserOperationalRoleFn);
   const advanceOrderStageServer = useServerFn(advanceOrderStageFn);
   const rejectOrderServer = useServerFn(rejectOrderFn);
@@ -600,8 +602,17 @@ function Workspace() {
       setProducts(productsRes.data ?? []);
       setBrands(brandsRes.data ?? []);
       setCategories(categoriesRes.data ?? []);
-      setOrders(ordersRes.data ?? []);
-      setOrderItems(itemsRes.data ?? []);
+      const operationalOrders = await listOperationalOrdersServer();
+      setOrders(
+        operationalOrders.mode === "server"
+          ? operationalOrders.orders
+          : ordersRes.data ?? [],
+      );
+      setOrderItems(
+        operationalOrders.mode === "server"
+          ? operationalOrders.orderItems
+          : itemsRes.data ?? [],
+      );
       setRoutes(routesRes.data ?? []);
       setRouteVisits(routeVisitsRes.data ?? []);
       const rawMetaOperationalRole = auth.user.app_metadata?.["operational_role"];
@@ -2164,6 +2175,13 @@ function Workspace() {
 
   const refreshOrders = useCallback(async () => {
     try {
+      const operationalOrders = await listOperationalOrdersServer();
+      if (operationalOrders.mode === "server") {
+        setOrders(operationalOrders.orders);
+        setOrderItems(operationalOrders.orderItems);
+        return;
+      }
+
       const [ordersRes, itemsRes] = await Promise.all([
         supabase.from("orders").select("*").order("created_at", { ascending: false }),
         supabase.from("order_items").select("*").order("created_at"),
@@ -2173,7 +2191,7 @@ function Workspace() {
     } catch {
       // Keep current state when offline or transient failure
     }
-  }, []);
+  }, [listOperationalOrdersServer]);
 
   useEffect(() => {
     setRoleMap(loadOperationalRoleMap());
