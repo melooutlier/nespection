@@ -65,6 +65,8 @@ import {
   getMyPermissionsFn,
   listOperationalRolesFn,
   listOperationalOrdersFn,
+  listProductStockFn,
+  saveProductStockFn,
   recordOrderExceptionFn,
   rejectOrderFn,
   sendOrderToWarehouseFn,
@@ -213,6 +215,8 @@ function Workspace() {
   const getMyPermissionsServer = useServerFn(getMyPermissionsFn);
   const listOperationalRolesServer = useServerFn(listOperationalRolesFn);
   const listOperationalOrdersServer = useServerFn(listOperationalOrdersFn);
+  const listProductStockServer = useServerFn(listProductStockFn);
+  const saveProductStockServer = useServerFn(saveProductStockFn);
   const setUserOperationalRoleServer = useServerFn(setUserOperationalRoleFn);
   const advanceOrderStageServer = useServerFn(advanceOrderStageFn);
   const rejectOrderServer = useServerFn(rejectOrderFn);
@@ -2181,6 +2185,23 @@ function Workspace() {
     }
   }
 
+  const refreshStock = useCallback(async () => {
+    try {
+      const result = await listProductStockServer();
+      if (result.mode === "server") {
+        const next: Record<string, StockRecord> = {};
+        for (const row of result.stock) {
+          next[row.product_id] = { quantity: row.quantity, lowThreshold: row.low_threshold, updatedAt: row.updated_at };
+        }
+        setStockMap(next);
+        return;
+      }
+      setStockMap(loadStockMap());
+    } catch {
+      // Keep the last known stock when the server is temporarily unavailable.
+    }
+  }, [listProductStockServer]);
+
   const refreshOrders = useCallback(async () => {
     try {
       const operationalOrders = await listOperationalOrdersServer();
@@ -2203,11 +2224,11 @@ function Workspace() {
 
   useEffect(() => {
     setRoleMap(loadOperationalRoleMap());
-    setStockMap(loadStockMap());
+    void refreshStock();
     setAuditLogs(loadAuditLogs());
     const syncLocalState = () => {
       void refreshOrders();
-      setStockMap(loadStockMap());
+      void refreshStock();
       setAuditLogs(loadAuditLogs());
       setRoleMap(loadOperationalRoleMap());
     };
@@ -2215,10 +2236,7 @@ function Workspace() {
       if (!event.key || event.key === "nespection_mock_db_v1") {
         void refreshOrders();
       }
-      if (!event.key || event.key === "nspection_product_stock_v1") {
-        setStockMap(loadStockMap());
-      }
-      if (!event.key || event.key === "nspection_audit_logs_v1") {
+       if (!event.key || event.key === "nspection_audit_logs_v1") {
         setAuditLogs(loadAuditLogs());
       }
       if (!event.key || event.key === "nspection_user_operational_roles_v1") {
@@ -2237,15 +2255,16 @@ function Workspace() {
     const syncInterval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshOrders();
+        void refreshStock();
       }
-    }, 60_000);
+    }, 30_000);
     return () => {
       window.clearInterval(syncInterval);
       window.removeEventListener("storage", handleStorageSync);
       window.removeEventListener("focus", syncLocalState);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [refreshOrders]);
+  }, [refreshOrders, refreshStock]);
 
   useEffect(() => {
     if (!userId) return;
