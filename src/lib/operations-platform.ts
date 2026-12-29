@@ -108,6 +108,10 @@ export const ROLE_RESPONSIBILITIES: readonly {
   },
 ];
 
+export function canBeAssignedToRoute(role: OperationalRole): boolean {
+  return role === "vendedor";
+}
+
 export function isValidNonAdminOperationalRole(
   value: unknown,
 ): value is Exclude<OperationalRole, "admin"> {
