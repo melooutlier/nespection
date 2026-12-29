@@ -648,7 +648,7 @@ function Workspace() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [listOperationalOrdersServer]);
 
   useEffect(() => {
     void loadData();
@@ -4526,6 +4526,7 @@ function Workspace() {
                                       getEffectiveOperationalRole(u.id, u.isAdmin, roleMap) ===
                                         "vendedor",
                                   )
+                                  .sort((a, b) => a.username.localeCompare(b.username, "pt-MZ"))
                                   .map((u) => (
                                     <option key={u.id} value={u.id}>
                                       {u.username}
