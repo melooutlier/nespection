@@ -703,8 +703,7 @@ function Workspace() {
       toast.error(t("Seleccione o cliente antes de escolher produtos."));
       return;
     }
-    const latestStockMap = loadStockMap();
-    setStockMap(latestStockMap);
+    const latestStockMap = stockMap;
     const existingQty = cart.find((item) => item.product.id === product.id)?.quantity ?? 0;
     const stockRecord = latestStockMap[product.id];
     const stockCheck = checkProductStockForQuantity({
@@ -739,8 +738,7 @@ function Workspace() {
       setCart((current) => current.filter((item) => item.product.id !== product.id));
       return;
     }
-    const latestStockMap = loadStockMap();
-    setStockMap(latestStockMap);
+    const latestStockMap = stockMap;
     const currentQty = cart.find((item) => item.product.id === product.id)?.quantity ?? 0;
     if (safeQty > currentQty) {
       const stockCheck = checkProductStockForQuantity({
@@ -770,8 +768,7 @@ function Workspace() {
       toast.error(t("Adicione pelo menos um produto."));
       return;
     }
-    const latestStockMap = loadStockMap();
-    setStockMap(latestStockMap);
+    const latestStockMap = stockMap;
     const stockValidation = validateCartAgainstStock(cart, latestStockMap, canViewExactStock);
     if (!stockValidation.ok) {
       const firstIssue = stockValidation.issues[0]!;
@@ -2984,24 +2981,22 @@ function Workspace() {
     }
   }
 
-  function handleSaveStock(productId: string, quantity: number, lowThreshold: number) {
+  async function handleSaveStock(productId: string, quantity: number, lowThreshold: number) {
     const product = products.find((p) => p.id === productId);
-    const nowIso = new Date().toISOString();
-    setStockMap((current) => {
-      const next = {
-        ...current,
-        [productId]: { quantity, lowThreshold, updatedAt: nowIso },
-      };
-      saveStockMap(next);
-      return next;
-    });
-    appendLog(
-      "stock",
-      "Stock actualizado",
-      product?.name ?? productId,
-      `Qtd.: ${quantity} · Limite baixo: ${lowThreshold}`,
-    );
-    toast.success(`Stock de ${product?.name ?? "produto"} actualizado.`);
+    try {
+      const result = await saveProductStockServer({ data: { records: [{ productId, quantity, lowThreshold }] } });
+      if (result.mode === "server") {
+        await refreshStock();
+      } else {
+        const next = { ...stockMap, [productId]: { quantity, lowThreshold, updatedAt: new Date().toISOString() } };
+        saveStockMap(next);
+        setStockMap(next);
+      }
+      appendLog("stock", "Stock actualizado", product?.name ?? productId, `Qtd.: ${quantity} · Limite baixo: ${lowThreshold}`);
+      toast.success(`Stock de ${product?.name ?? "produto"} actualizado.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível guardar o stock partilhado.");
+    }
   }
 
   async function handleChangeUserOperationalRole(targetUser: AppUser, nextRole: OperationalRole) {
@@ -3108,7 +3103,7 @@ function Workspace() {
       setReportPage(1);
     }
     if (target === "orders" || target === "operations" || target === "history" || target === "calendar") {
-      setStockMap(loadStockMap());
+      void refreshStock();
     }
     if (target === "operations" || target === "history" || target === "calendar") {
       void refreshOrders();
@@ -3755,7 +3750,7 @@ function Workspace() {
                         )}
                         {(companyId || pendingOrderCompanyName) && <button
                           onClick={() => {
-                            setStockMap(loadStockMap());
+                            void refreshStock();
                             setCartOpen(true);
                           }}
                           aria-label={`Abrir carrinho, ${cart.reduce((sum, item) => sum + item.quantity, 0)} unidades`}
