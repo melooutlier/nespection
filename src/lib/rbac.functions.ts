@@ -54,6 +54,29 @@ export const setUserOperationalRoleFn = createServerFn({ method: "POST" })
     return setUserOperationalRoleOnServer(context.userId, data);
   });
 
+export const listProductStockFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { listProductStockOnServer } = await import("./rbac.server");
+    return listProductStockOnServer(context.userId);
+  });
+
+export const saveProductStockFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({
+      records: z.array(z.object({
+        productId: z.string().uuid(),
+        quantity: z.number().int().min(0),
+        lowThreshold: z.number().int().min(0),
+      })).min(1).max(1000),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { saveProductStockOnServer } = await import("./rbac.server");
+    return saveProductStockOnServer(context.userId, data.records);
+  });
+
 export const listOperationalOrdersFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
