@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Tables } from "@/integrations/supabase/types";
 import { toRouteStopStatus } from "./domain-architecture";
+import { normalizeOperationalRole } from "./operations-platform";
 
 export interface SaveRouteStopsOrderInput {
   routeId: string;
@@ -77,6 +78,31 @@ export async function createOrUpdateRouteOnServer(
   }
   if (!uniqueCompanyIds.length) {
     throw new Error("Seleccione pelo menos um cliente para a rota.");
+  }
+
+  const [{ data: targetAdmin }, { data: targetAuth, error: targetAuthError }] =
+    await Promise.all([
+      supabaseAdmin
+        .from("user_roles")
+        .select("id")
+        .eq("user_id", assignedUserId)
+        .eq("role", "admin")
+        .maybeSingle(),
+      supabaseAdmin.auth.admin.getUserById(assignedUserId),
+    ]);
+
+  if (targetAuthError || !targetAuth?.user) {
+    throw new Error("O responsável seleccionado não existe ou não está disponível.");
+  }
+  if (targetAdmin) {
+    throw new Error("As rotas de visitas só podem ser atribuídas a utilizadores com o perfil Vendedor.");
+  }
+  const assignedRole = normalizeOperationalRole(
+    targetAuth.user.app_metadata?.["operational_role"],
+    false,
+  );
+  if (assignedRole !== "vendedor") {
+    throw new Error("Apenas utilizadores com o perfil Vendedor podem ser responsáveis pelas rotas e visitas.");
   }
 
   const { data: existingRoute, error: lookupError } = await supabaseAdmin
