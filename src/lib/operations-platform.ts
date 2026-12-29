@@ -678,6 +678,152 @@ export function getStockVisibility(
   };
 }
 
+export interface StockQuantityCheck {
+  allowed: boolean;
+  maxQuantity: number | null;
+  availableQuantity: number | null;
+  tone: StockTone;
+  reason?: string | undefined;
+}
+
+export function checkProductStockForQuantity(params: {
+  record: StockRecord | undefined;
+  requestedQuantity: number;
+  canViewExactQuantity: boolean;
+}): StockQuantityCheck {
+  const { record, requestedQuantity, canViewExactQuantity } = params;
+  if (!record) {
+    return {
+      allowed: true,
+      maxQuantity: null,
+      availableQuantity: null,
+      tone: "unset",
+    };
+  }
+  const available = Math.max(0, Math.floor(record.quantity));
+  const threshold = Math.max(1, Math.floor(record.lowThreshold || 10));
+  const requested = Math.max(0, Math.floor(requestedQuantity));
+  const tone: StockTone = available <= 0 ? "out" : available <= threshold ? "low" : "ok";
+
+  if (available <= 0) {
+    return {
+      allowed: false,
+      maxQuantity: 0,
+      availableQuantity: 0,
+      tone: "out",
+      reason: canViewExactQuantity
+        ? "Produto esgotado (0 unidades em stock)."
+        : "Produto indisponível de momento (sem stock).",
+    };
+  }
+
+  if (requested > available) {
+    const unitLabel = available === 1 ? "unidade" : "unidades";
+    return {
+      allowed: false,
+      maxQuantity: available,
+      availableQuantity: available,
+      tone,
+      reason: canViewExactQuantity
+        ? `Quantidade superior ao stock disponível (${available} ${unitLabel}).`
+        : tone === "low"
+          ? `Stock reduzido: restam apenas ${available} ${unitLabel}.`
+          : "Quantidade indisponível em stock para este pedido.",
+    };
+  }
+
+  return {
+    allowed: true,
+    maxQuantity: available,
+    availableQuantity: available,
+    tone,
+  };
+}
+
+export interface CartStockIssue {
+  productId: string;
+  productName: string;
+  requested: number;
+  maxQuantity: number;
+  tone: StockTone;
+  reason: string;
+}
+
+export interface CartStockValidationResult {
+  ok: boolean;
+  issues: CartStockIssue[];
+}
+
+export function validateCartAgainstStock(
+  items: readonly { product: { id: string; name: string }; quantity: number }[],
+  stockMap: Readonly<Record<string, StockRecord>>,
+  canViewExactQuantity: boolean,
+): CartStockValidationResult {
+  const issues: CartStockIssue[] = [];
+  for (const item of items) {
+    const check = checkProductStockForQuantity({
+      record: stockMap[item.product.id],
+      requestedQuantity: item.quantity,
+      canViewExactQuantity,
+    });
+    if (!check.allowed && check.maxQuantity !== null) {
+      issues.push({
+        productId: item.product.id,
+        productName: item.product.name,
+        requested: item.quantity,
+        maxQuantity: check.maxQuantity,
+        tone: check.tone,
+        reason: check.reason ?? "Stock insuficiente para a quantidade seleccionada.",
+      });
+    }
+  }
+  return { ok: issues.length === 0, issues };
+}
+
+export interface StockDeductionResult {
+  nextStockMap: Record<string, StockRecord>;
+  changedCount: number;
+  shortageItems: {
+    productId: string;
+    productName: string;
+    requested: number;
+    available: number;
+  }[];
+}
+
+export function deductOrderItemsFromStock(
+  stockMap: Readonly<Record<string, StockRecord>>,
+  items: readonly { product_id: string | null; product_name: string; quantity: number }[],
+  nowIso: string,
+): StockDeductionResult {
+  const nextStockMap: Record<string, StockRecord> = { ...stockMap };
+  let changedCount = 0;
+  const shortageItems: StockDeductionResult["shortageItems"] = [];
+
+  for (const item of items) {
+    if (!item.product_id || !nextStockMap[item.product_id]) continue;
+    const rec = nextStockMap[item.product_id]!;
+    const available = Math.max(0, Math.floor(rec.quantity));
+    const requested = Math.max(0, Math.floor(item.quantity));
+    if (requested > available) {
+      shortageItems.push({
+        productId: item.product_id,
+        productName: item.product_name,
+        requested,
+        available,
+      });
+    }
+    nextStockMap[item.product_id] = {
+      ...rec,
+      quantity: Math.max(0, available - requested),
+      updatedAt: nowIso,
+    };
+    changedCount += 1;
+  }
+
+  return { nextStockMap, changedCount, shortageItems };
+}
+
 // ---------- Audit Logs ----------
 
 export type AuditLogCategory =

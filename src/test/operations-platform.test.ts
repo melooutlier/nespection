@@ -8,7 +8,9 @@ import {
   canRoleSendToWarehouse,
   canRoleViewFinancials,
   canUserViewOrderByRole,
+  checkProductStockForQuantity,
   computeCompanyMetrics,
+  deductOrderItemsFromStock,
   encodeOrderMetaNote,
   formatDurationBetween,
   formatInvoiceNumber,
@@ -22,6 +24,7 @@ import {
   parseOrderMetaNote,
   ROLE_RESPONSIBILITIES,
   resolveOrderStage,
+  validateCartAgainstStock,
   validateDeliveryConfirmation,
 } from "@/lib/operations-platform";
 import { createMockJwt, decodeMockJwt } from "@/integrations/supabase/mock-client";
@@ -343,5 +346,169 @@ describe("operations-platform domain helpers & RBAC", () => {
     const decoded = decodeMockJwt(token);
     expect(decoded?.operationalRole).toBe("armazem_responsavel");
     expect(decoded?.isAdmin).toBe(false);
+  });
+
+  it("exposes orders to Armazenista immediately after Admin dispatch through stages 04–09", () => {
+    const baseOrder = {
+      id: "ord-life-1",
+      created_by: "seller-1",
+      status: "submitted",
+    };
+
+    // Stage 04 invoiced, not yet dispatched: hidden from Armazenista
+    const invoicedNotes = encodeOrderMetaNote(
+      { stage: "faturado", invoiceNumber: "FT 2026/0099" },
+      "Entregar na receção.",
+    );
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "wh-1",
+        order: { ...baseOrder, notes: invoicedNotes },
+      }),
+    ).toBe(false);
+
+    // Admin dispatches to warehouse: immediately visible & unlockable
+    const dispatchedNotes = encodeOrderMetaNote(
+      {
+        stage: "faturado",
+        invoiceNumber: "FT 2026/0099",
+        sentToWarehouseAt: "2026-12-28T10:00:00.000Z",
+        sentToWarehouseBy: "admin",
+      },
+      "Entregar na receção.",
+    );
+    const parsed = parseOrderMetaNote(dispatchedNotes);
+    expect(canAdvanceFromInvoicedToReceived(parsed.meta)).toBe(true);
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "wh-1",
+        order: { ...baseOrder, notes: dispatchedNotes },
+      }),
+    ).toBe(true);
+
+    // Armazenista keeps visibility across stages 05 -> 09
+    for (const stage of [
+      "recebido_armazem",
+      "em_preparacao",
+      "pronto_entrega",
+      "saiu_entrega",
+      "concluido",
+    ] as const) {
+      const stageNotes = encodeOrderMetaNote(
+        {
+          ...parsed.meta,
+          stage,
+        },
+        parsed.visibleNote,
+      );
+      expect(
+        canUserViewOrderByRole({
+          role: "armazem_responsavel",
+          userId: "wh-1",
+          order: {
+            ...baseOrder,
+            status: stage === "concluido" ? "completed" : "submitted",
+            notes: stageNotes,
+          },
+        }),
+      ).toBe(true);
+      expect(canRoleAdvanceToStage("armazem_responsavel", stage)).toBe(true);
+    }
+  });
+
+  it("enforces uniform stock validation for orders, cart, and invoicing deductions", () => {
+    const stockMap = {
+      p_normal: { quantity: 20, lowThreshold: 10, updatedAt: "2026-12-28T09:00:00.000Z" },
+      p_low: { quantity: 4, lowThreshold: 10, updatedAt: "2026-12-28T09:00:00.000Z" },
+      p_empty: { quantity: 0, lowThreshold: 10, updatedAt: "2026-12-28T09:00:00.000Z" },
+    };
+
+    // Unconfigured product stays allowed for backward compatibility
+    expect(
+      checkProductStockForQuantity({
+        record: undefined,
+        requestedQuantity: 99,
+        canViewExactQuantity: false,
+      }),
+    ).toMatchObject({ allowed: true, maxQuantity: null, tone: "unset" });
+
+    // Out-of-stock product blocked for both roles with appropriate copy
+    const emptySeller = checkProductStockForQuantity({
+      record: stockMap.p_empty,
+      requestedQuantity: 1,
+      canViewExactQuantity: false,
+    });
+    expect(emptySeller.allowed).toBe(false);
+    expect(emptySeller.maxQuantity).toBe(0);
+    expect(emptySeller.reason).toBe("Produto indisponível de momento (sem stock).");
+
+    const emptyAdmin = checkProductStockForQuantity({
+      record: stockMap.p_empty,
+      requestedQuantity: 1,
+      canViewExactQuantity: true,
+    });
+    expect(emptyAdmin.allowed).toBe(false);
+    expect(emptyAdmin.reason).toBe("Produto esgotado (0 unidades em stock).");
+
+    // Normal stock hides exact number from seller even when exceeded
+    const normalExceededSeller = checkProductStockForQuantity({
+      record: stockMap.p_normal,
+      requestedQuantity: 21,
+      canViewExactQuantity: false,
+    });
+    expect(normalExceededSeller.allowed).toBe(false);
+    expect(normalExceededSeller.maxQuantity).toBe(20);
+    expect(normalExceededSeller.reason).toBe("Quantidade indisponível em stock para este pedido.");
+
+    // Admin sees exact number when exceeded
+    const normalExceededAdmin = checkProductStockForQuantity({
+      record: stockMap.p_normal,
+      requestedQuantity: 21,
+      canViewExactQuantity: true,
+    });
+    expect(normalExceededAdmin.reason).toBe(
+      "Quantidade superior ao stock disponível (20 unidades).",
+    );
+
+    // Low stock reveals remaining count to seller when exceeded
+    const lowExceededSeller = checkProductStockForQuantity({
+      record: stockMap.p_low,
+      requestedQuantity: 5,
+      canViewExactQuantity: false,
+    });
+    expect(lowExceededSeller.allowed).toBe(false);
+    expect(lowExceededSeller.reason).toBe("Stock reduzido: restam apenas 4 unidades.");
+
+    // Cart validation flags all offending items accurately
+    const cartCheck = validateCartAgainstStock(
+      [
+        { product: { id: "p_normal", name: "Água" }, quantity: 5 },
+        { product: { id: "p_low", name: "Óleo" }, quantity: 6 },
+        { product: { id: "p_empty", name: "Arroz" }, quantity: 1 },
+      ],
+      stockMap,
+      false,
+    );
+    expect(cartCheck.ok).toBe(false);
+    expect(cartCheck.issues.map((i) => i.productId)).toEqual(["p_low", "p_empty"]);
+
+    // Deduction clamps at 0 and reports shortage items for logging
+    const deduction = deductOrderItemsFromStock(
+      stockMap,
+      [
+        { product_id: "p_normal", product_name: "Água", quantity: 8 },
+        { product_id: "p_low", product_name: "Óleo", quantity: 6 },
+        { product_id: "p_unset", product_name: "Avulso", quantity: 3 },
+      ],
+      "2026-12-28T10:30:00.000Z",
+    );
+    expect(deduction.changedCount).toBe(2);
+    expect(deduction.nextStockMap["p_normal"]?.quantity).toBe(12);
+    expect(deduction.nextStockMap["p_low"]?.quantity).toBe(0);
+    expect(deduction.shortageItems).toEqual([
+      { productId: "p_low", productName: "Óleo", requested: 6, available: 4 },
+    ]);
   });
 });

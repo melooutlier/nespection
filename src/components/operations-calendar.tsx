@@ -31,6 +31,7 @@ interface UserOption {
   id: string;
   username: string;
   isAdmin: boolean;
+  role?: OperationalRole;
 }
 
 interface OperationsCalendarProps {
@@ -140,6 +141,13 @@ export function OperationsCalendar({
   );
   const userMap = useMemo(
     () => new Map(users.map((u) => [u.id, u.username])),
+    [users],
+  );
+  const sellerUsers = useMemo(
+    () =>
+      users.filter((u) =>
+        u.role ? u.role === "vendedor" : !u.isAdmin,
+      ),
     [users],
   );
 
@@ -478,7 +486,7 @@ export function OperationsCalendar({
             onChange={(e) => setSellerFilter(e.target.value)}
           >
             <option value="all">Todos os vendedores</option>
-            {users.map((u) => (
+            {sellerUsers.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.username}
               </option>
@@ -543,11 +551,15 @@ export function OperationsCalendar({
                         key={ev.id}
                         type="button"
                         onClick={() => handleEventClick(ev)}
-                        className={`block w-full truncate rounded border px-1.5 py-0.5 text-left text-[10px] font-medium transition ${toneClass(ev.tone)}`}
+                        className={`flex w-full items-center gap-1 truncate rounded border px-1.5 py-0.5 text-left text-[10px] font-medium transition ${toneClass(ev.tone)}`}
                         title={`${ev.title} — ${ev.subtitle}`}
                       >
-                        {ev.kind === "order" ? "📦 " : "📍 "}
-                        {ev.title}
+                        {ev.kind === "order" ? (
+                          <Package className="size-3 shrink-0" />
+                        ) : (
+                          <MapPin className="size-3 shrink-0" />
+                        )}
+                        <span className="truncate">{ev.title}</span>
                       </button>
                     ))}
                     {dayEvents.length > 3 && (

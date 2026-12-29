@@ -4,6 +4,7 @@ import {
   ClipboardCheck,
   History,
   Package,
+  RefreshCw,
   Search,
   Send,
   Truck,
@@ -46,6 +47,7 @@ interface WarehouseStockLogsPanelProps {
   onSendToWarehouse: (order: Order) => Promise<void>;
   onOpenOrder: (orderId: string) => void;
   onSaveStock: (productId: string, quantity: number, lowThreshold: number) => void;
+  onRefresh?: () => void;
   onBackHome: () => void;
 }
 
@@ -65,6 +67,7 @@ export function WarehouseStockLogsPanel({
   onSendToWarehouse,
   onOpenOrder,
   onSaveStock,
+  onRefresh,
   onBackHome,
 }: WarehouseStockLogsPanelProps) {
   const [tab, setTab] = useState<"warehouse" | "delivery" | "stock" | "logs">("warehouse");
@@ -170,7 +173,19 @@ export function WarehouseStockLogsPanel({
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap rounded-lg border border-app-border bg-card p-1">
+        <div className="flex flex-wrap items-center gap-2">
+          {onRefresh && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onRefresh}
+              className="app-secondary-button min-h-9 gap-1.5 px-3 text-xs disabled:opacity-50"
+            >
+              <RefreshCw className="size-3.5" />
+              Actualizar
+            </button>
+          )}
+          <div className="inline-flex flex-wrap rounded-lg border border-app-border bg-card p-1">
           {canSeeWarehouseQueue && (
             <button
               type="button"
@@ -227,6 +242,7 @@ export function WarehouseStockLogsPanel({
               Logs ({auditLogs.length})
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -271,11 +287,15 @@ export function WarehouseStockLogsPanel({
                           {meta.invoiceNumber}
                         </span>
                       )}
-                      {awaitingDispatch && (
+                      {awaitingDispatch ? (
                         <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                           Aguarda envio ao Armazém
                         </span>
-                      )}
+                      ) : stage === "faturado" && meta.sentToWarehouseAt ? (
+                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          Enviada ao Armazém
+                        </span>
+                      ) : null}
                     </div>
                     <p className="mt-1 text-xs text-app-muted">
                       {new Date(order.created_at).toLocaleString("pt-MZ")} · {stageDef.description}

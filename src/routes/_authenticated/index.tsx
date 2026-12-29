@@ -103,7 +103,9 @@ import {
   canRoleIssueInvoice,
   canRoleViewFinancials,
   canUserViewOrderByRole,
+  checkProductStockForQuantity,
   createAuditLogEntry,
+  deductOrderItemsFromStock,
   deliveryConditionLabel,
   encodeOrderMetaNote,
   exceptionTypeLabel,
@@ -124,6 +126,7 @@ import {
   saveAuditLogs,
   saveOperationalRoleMap,
   saveStockMap,
+  validateCartAgainstStock,
   validateDeliveryConfirmation,
   type AuditLogCategory,
   type AuditLogEntry,
@@ -400,7 +403,6 @@ function Workspace() {
     "Seleccione os clientes pela ordem em que devem ser visitados.":
       "Select companies in the order they should be visited.",
     "Guardar rota": "Save route",
-    "✓ Concluída": "✓ Completed",
     "Cancelar edição": "Cancel editing",
     "A fotografia actual será mantida se não escolher outra.":
       "The current photo will be kept unless you choose another.",
@@ -686,6 +688,18 @@ function Workspace() {
       toast.error(t("Seleccione o cliente antes de escolher produtos."));
       return;
     }
+    const latestStockMap = loadStockMap();
+    setStockMap(latestStockMap);
+    const existingQty = cart.find((item) => item.product.id === product.id)?.quantity ?? 0;
+    const stockCheck = checkProductStockForQuantity({
+      record: latestStockMap[product.id],
+      requestedQuantity: existingQty + 1,
+      canViewExactQuantity: canViewExactStock,
+    });
+    if (!stockCheck.allowed) {
+      toast.error(stockCheck.reason ?? "Quantidade indisponível em stock.");
+      return;
+    }
     setCart((current) => {
       const existing = current.find((item) => item.product.id === product.id);
       return existing
@@ -697,6 +711,33 @@ function Workspace() {
     toast.success(t("Produto adicionado ao carrinho."));
   }
 
+  function updateCartItemQuantity(product: Product, nextQuantity: number) {
+    const safeQty = Math.max(0, Math.floor(nextQuantity));
+    if (safeQty === 0) {
+      setCart((current) => current.filter((item) => item.product.id !== product.id));
+      return;
+    }
+    const latestStockMap = loadStockMap();
+    setStockMap(latestStockMap);
+    const currentQty = cart.find((item) => item.product.id === product.id)?.quantity ?? 0;
+    if (safeQty > currentQty) {
+      const stockCheck = checkProductStockForQuantity({
+        record: latestStockMap[product.id],
+        requestedQuantity: safeQty,
+        canViewExactQuantity: canViewExactStock,
+      });
+      if (!stockCheck.allowed) {
+        toast.error(stockCheck.reason ?? "Quantidade indisponível em stock.");
+        return;
+      }
+    }
+    setCart((current) =>
+      current.map((item) =>
+        item.product.id === product.id ? { ...item, quantity: safeQty } : item,
+      ),
+    );
+  }
+
   async function finalizeOrder() {
     const companyNameTrimmed = pendingOrderCompanyName.trim();
     if (!companyId && !companyNameTrimmed) {
@@ -705,6 +746,19 @@ function Workspace() {
     }
     if (!cart.length) {
       toast.error(t("Adicione pelo menos um produto."));
+      return;
+    }
+    const latestStockMap = loadStockMap();
+    setStockMap(latestStockMap);
+    const stockValidation = validateCartAgainstStock(cart, latestStockMap, canViewExactStock);
+    if (!stockValidation.ok) {
+      const firstIssue = stockValidation.issues[0]!;
+      setCartOpen(true);
+      toast.error(
+        stockValidation.issues.length === 1
+          ? `${firstIssue.productName}: ${firstIssue.reason}`
+          : `${stockValidation.issues.length} produtos ultrapassam o stock disponível. Ajuste o carrinho antes de finalizar.`,
+      );
       return;
     }
     const completedFromVisitId = activeVisitId;
@@ -2109,11 +2163,40 @@ function Workspace() {
     }
   }
 
+  const refreshOrders = useCallback(async () => {
+    try {
+      const [ordersRes, itemsRes] = await Promise.all([
+        supabase.from("orders").select("*").order("created_at", { ascending: false }),
+        supabase.from("order_items").select("*").order("created_at"),
+      ]);
+      if (!ordersRes.error && ordersRes.data) setOrders(ordersRes.data);
+      if (!itemsRes.error && itemsRes.data) setOrderItems(itemsRes.data);
+    } catch {
+      // Keep current state when offline or transient failure
+    }
+  }, []);
+
   useEffect(() => {
     setRoleMap(loadOperationalRoleMap());
     setStockMap(loadStockMap());
     setAuditLogs(loadAuditLogs());
-  }, []);
+    const handleStorageSync = (event: StorageEvent) => {
+      if (!event.key || event.key === "nespection_mock_db_v1") {
+        void refreshOrders();
+      }
+      if (!event.key || event.key === "nspection_product_stock_v1") {
+        setStockMap(loadStockMap());
+      }
+      if (!event.key || event.key === "nspection_audit_logs_v1") {
+        setAuditLogs(loadAuditLogs());
+      }
+      if (!event.key || event.key === "nspection_user_operational_roles_v1") {
+        setRoleMap(loadOperationalRoleMap());
+      }
+    };
+    window.addEventListener("storage", handleStorageSync);
+    return () => window.removeEventListener("storage", handleStorageSync);
+  }, [refreshOrders]);
 
   useEffect(() => {
     if (!userId) return;
@@ -2220,8 +2303,9 @@ function Workspace() {
   ) {
     setBusy(true);
     try {
+      const latestOrder = orders.find((entry) => entry.id === order.id) ?? order;
       const nowIso = new Date().toISOString();
-      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+      const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
       const nextDef = getStageDef(nextStage);
 
       if (!canRoleAdvanceToStage(currentOperationalRole, nextStage)) {
@@ -2235,7 +2319,7 @@ function Workspace() {
 
       const serverResult = await advanceOrderStageServer({
         data: {
-          orderId: order.id,
+          orderId: latestOrder.id,
           nextStage,
           ...(note.trim() ? { note: note.trim() } : {}),
           ...(options?.expectedDeliveryDate
@@ -2262,12 +2346,12 @@ function Workspace() {
           const candidateRef = (
             options?.invoiceNumber ??
             meta.invoiceNumber ??
-            formatInvoiceNumber(getGlobalOrderSequence(order), order.created_at)
+            formatInvoiceNumber(getGlobalOrderSequence(latestOrder), latestOrder.created_at)
           ).trim();
           if (!candidateRef) {
             throw new Error("Indique a referência do documento FT/GR para faturar.");
           }
-          if (isDuplicateInvoiceNumber(candidateRef, order.id, orders)) {
+          if (isDuplicateInvoiceNumber(candidateRef, latestOrder.id, orders)) {
             throw new Error(`Já existe outra encomenda faturada com a referência ${candidateRef}.`);
           }
           invoiceNumber = candidateRef;
@@ -2300,17 +2384,19 @@ function Workspace() {
           ],
         };
         const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
-        const { error } = await supabase
+        const { data: persisted, error } = await supabase
           .from("orders")
           .update({
             notes: encodedNotes,
             status: nextDef.dbStatus,
             updated_at: nowIso,
           })
-          .eq("id", order.id);
+          .eq("id", latestOrder.id)
+          .select("*")
+          .maybeSingle();
         if (error) throw error;
-        updatedOrderRow = {
-          ...order,
+        updatedOrderRow = persisted ?? {
+          ...latestOrder,
           notes: encodedNotes,
           status: nextDef.dbStatus,
           updated_at: nowIso,
@@ -2325,28 +2411,36 @@ function Workspace() {
       if (nextStage === "faturado") {
         const itemsForOrder = orderItems.filter((item) => item.order_id === order.id);
         if (itemsForOrder.length > 0) {
-          let changedCount = 0;
-          setStockMap((current) => {
-            const next = { ...current };
-            for (const item of itemsForOrder) {
-              if (!item.product_id || !next[item.product_id]) continue;
-              const rec = next[item.product_id]!;
-              next[item.product_id] = {
-                ...rec,
-                quantity: Math.max(0, rec.quantity - item.quantity),
-                updatedAt: nowIso,
-              };
-              changedCount += 1;
-            }
-            if (changedCount > 0) saveStockMap(next);
-            return next;
-          });
-          if (changedCount > 0) {
+          const latestStockMap = loadStockMap();
+          const deduction = deductOrderItemsFromStock(latestStockMap, itemsForOrder, nowIso);
+          if (deduction.changedCount > 0) {
+            saveStockMap(deduction.nextStockMap);
+            setStockMap(deduction.nextStockMap);
             appendLog(
               "stock",
               "Stock deduzido por faturação",
               invoiceNumber ?? getGlobalOrderDisplayId(order),
-              `${changedCount} ${changedCount === 1 ? "artigo actualizado" : "artigos actualizados"}`,
+              `${deduction.changedCount} ${deduction.changedCount === 1 ? "artigo actualizado" : "artigos actualizados"}${
+                deduction.shortageItems.length > 0
+                  ? ` · ${deduction.shortageItems.length} com saldo insuficiente`
+                  : ""
+              }`,
+            );
+          }
+          if (deduction.shortageItems.length > 0) {
+            const firstShortage = deduction.shortageItems[0]!;
+            appendLog(
+              "stock",
+              "Alerta de rutura na faturação",
+              invoiceNumber ?? getGlobalOrderDisplayId(order),
+              deduction.shortageItems
+                .map((s) => `${s.productName} (pedido ${s.requested}, disponível ${s.available})`)
+                .join("; "),
+            );
+            toast.warning(
+              `Stock insuficiente em ${deduction.shortageItems.length} ${
+                deduction.shortageItems.length === 1 ? "artigo" : "artigos"
+              } (ex.: ${firstShortage.productName}: pedido ${firstShortage.requested}, disponível ${firstShortage.available}). Saldo ajustado para 0.`,
             );
           }
         }
@@ -2447,15 +2541,16 @@ function Workspace() {
     setBusy(true);
     try {
       if (!isAdmin) throw new Error("Apenas o Administrador pode enviar encomendas ao armazém.");
+      const latestOrder = orders.find((entry) => entry.id === order.id) ?? order;
       const serverResult = await sendOrderToWarehouseServer({
         data: {
-          orderId: order.id,
+          orderId: latestOrder.id,
           ...(assignedWarehouseUserId ? { assignedWarehouseUserId } : {}),
           ...(assignedWarehouseUserName ? { assignedWarehouseUserName } : {}),
           ...(note ? { note } : {}),
         },
       });
-      const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+      const { meta, visibleNote } = parseOrderMetaNote(latestOrder.notes);
       let updatedRow: Order;
       if (serverResult.mode === "server") {
         updatedRow = serverResult.order;
@@ -2489,23 +2584,30 @@ function Workspace() {
           ],
         };
         const encodedNotes = encodeOrderMetaNote(nextMeta, visibleNote);
-        const { error } = await supabase
+        const { data: persisted, error } = await supabase
           .from("orders")
-          .update({ notes: encodedNotes, updated_at: nowIso })
-          .eq("id", order.id);
+          .update({ notes: encodedNotes, status: "submitted", updated_at: nowIso })
+          .eq("id", latestOrder.id)
+          .select("*")
+          .maybeSingle();
         if (error) throw error;
-        updatedRow = { ...order, notes: encodedNotes, updated_at: nowIso };
+        updatedRow = persisted ?? {
+          ...latestOrder,
+          notes: encodedNotes,
+          status: "submitted",
+          updated_at: nowIso,
+        };
       }
       setOrders((current) =>
-        current.map((entry) => (entry.id === order.id ? updatedRow : entry)),
+        current.map((entry) => (entry.id === latestOrder.id ? updatedRow : entry)),
       );
       appendLog(
         "armazem",
         "Encomenda enviada ao Armazém",
-        meta.invoiceNumber ?? getGlobalOrderDisplayId(order),
+        meta.invoiceNumber ?? getGlobalOrderDisplayId(latestOrder),
         assignedWarehouseUserName ? `Atribuída a ${assignedWarehouseUserName}` : "Disponível para receção",
       );
-      toast.success("Encomenda enviada para o armazém com sucesso.");
+      toast.success("Encomenda enviada para o armazém — já disponível para o Armazenista.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível enviar para o armazém.");
     } finally {
@@ -2826,6 +2928,12 @@ function Workspace() {
       setInvoiceModalOpen(false);
       setReportIdSearch("");
       setReportPage(1);
+    }
+    if (target === "orders" || target === "operations" || target === "history" || target === "calendar") {
+      setStockMap(loadStockMap());
+    }
+    if (target === "operations" || target === "history" || target === "calendar") {
+      void refreshOrders();
     }
     if (!["products", "brands", "categories"].includes(target)) setCatalogExpanded(false);
     if (window.innerWidth < 768) setSidebarOpen(false);
@@ -3468,7 +3576,10 @@ function Workspace() {
                           </div>
                         )}
                         {(companyId || pendingOrderCompanyName) && <button
-                          onClick={() => setCartOpen(true)}
+                          onClick={() => {
+                            setStockMap(loadStockMap());
+                            setCartOpen(true);
+                          }}
                           aria-label={`Abrir carrinho, ${cart.reduce((sum, item) => sum + item.quantity, 0)} unidades`}
                           title="Abrir carrinho"
                           className="relative grid size-12 place-items-center rounded-xl bg-app-accent text-primary-foreground shadow-sm transition hover:bg-app-accent-hover"
@@ -3791,10 +3902,24 @@ function Workspace() {
                         )
                         .map((product) => {
                           const selected = cart.find((item) => item.product.id === product.id);
+                          const stockRecord = stockMap[product.id];
+                          const stockInfo = getStockVisibility(stockRecord, canViewExactStock);
+                          const selectedQty = selected?.quantity ?? 0;
+                          const nextQtyCheck = checkProductStockForQuantity({
+                            record: stockRecord,
+                            requestedQuantity: selectedQty + 1,
+                            canViewExactQuantity: canViewExactStock,
+                          });
+                          const isOutOfStock = stockInfo.tone === "out";
+                          const atStockLimit = !isOutOfStock && !nextQtyCheck.allowed;
+                          const showStockBadge = stockInfo.tone !== "unset" || canViewExactStock;
+                          const canSelectClient =
+                            Boolean(pendingOrderCompanyName.trim()) ||
+                            canStartOrder(companyId, companies);
                           return (
                             <article
                               key={product.id}
-                              className={`relative overflow-hidden rounded-xl border border-app-border bg-card text-card-foreground shadow-xs transition hover:border-app-accent/70 hover:shadow-sm ${selected ? "border-app-accent ring-1 ring-app-accent/25" : ""} ${catalogView === "list" ? "flex items-center gap-3 p-2.5" : ""}`}
+                              className={`relative overflow-hidden rounded-xl border border-app-border bg-card text-card-foreground shadow-xs transition hover:border-app-accent/70 hover:shadow-sm ${selected ? "border-app-accent ring-1 ring-app-accent/25" : ""} ${isOutOfStock ? "opacity-75" : ""} ${catalogView === "list" ? "flex items-center gap-3 p-2.5" : ""}`}
                             >
                               {selected && (
                                 <span className="absolute right-2 top-2 z-10 grid size-5 place-items-center rounded-full bg-app-accent text-primary-foreground shadow-xs">
@@ -3848,30 +3973,26 @@ function Workspace() {
                                     currency: "MZN",
                                   })}
                                 </p>
-                                {(() => {
-                                  const stockInfo = getStockVisibility(
-                                    stockMap[product.id],
-                                    canViewExactStock,
-                                  );
-                                  const showBadge =
-                                    stockInfo.tone !== "unset" || canViewExactStock;
-                                  if (!showBadge) return null;
-                                  return (
-                                    <p
-                                      className={`truncate text-[10px] font-semibold ${
-                                        stockInfo.tone === "out"
-                                          ? "text-destructive"
-                                          : stockInfo.tone === "low"
-                                            ? "text-amber-700"
-                                            : stockInfo.tone === "ok"
-                                              ? "text-emerald-700"
-                                              : "text-app-muted"
-                                      }`}
-                                    >
-                                      {stockInfo.label}
-                                    </p>
-                                  );
-                                })()}
+                                {showStockBadge && (
+                                  <p
+                                    className={`truncate text-[10px] font-semibold ${
+                                      stockInfo.tone === "out"
+                                        ? "text-destructive"
+                                        : stockInfo.tone === "low"
+                                          ? "text-amber-700"
+                                          : stockInfo.tone === "ok"
+                                            ? "text-emerald-700"
+                                            : "text-app-muted"
+                                    }`}
+                                  >
+                                    {stockInfo.label}
+                                  </p>
+                                )}
+                                {atStockLimit && selectedQty > 0 && (
+                                  <p className="truncate text-[10px] font-medium text-amber-700">
+                                    Limite de stock atingido
+                                  </p>
+                                )}
                                 <div
                                   className={
                                     catalogView === "grid"
@@ -3885,34 +4006,27 @@ function Workspace() {
                                     title={`Diminuir ${product.name}`}
                                     aria-label={`Diminuir ${product.name}`}
                                     disabled={!selected}
-                                    onClick={() =>
-                                      setCart((current) =>
-                                        current
-                                          .map((item) =>
-                                            item.product.id === product.id
-                                              ? {
-                                                  ...item,
-                                                  quantity: Math.max(0, item.quantity - 1),
-                                                }
-                                              : item,
-                                          )
-                                          .filter((item) => item.quantity > 0),
-                                      )
-                                    }
+                                    onClick={() => updateCartItemQuantity(product, selectedQty - 1)}
                                     className="size-7 shrink-0 rounded-md p-0 text-base disabled:opacity-30"
                                   >
                                     −
                                   </Button>
                                   <span className="min-w-5 text-center text-xs font-semibold tabular-nums">
-                                    {selected?.quantity ?? 0}
+                                    {selectedQty}
                                   </span>
                                   <Button
                                     size="icon"
-                                    title={`Adicionar ${product.name}`}
+                                    title={
+                                      isOutOfStock
+                                        ? "Indisponível — sem stock"
+                                        : atStockLimit
+                                          ? (nextQtyCheck.reason ?? "Limite de stock atingido")
+                                          : `Adicionar ${product.name}`
+                                    }
                                     aria-label={`Adicionar ${product.name}`}
-                                    disabled={!pendingOrderCompanyName.trim() && !canStartOrder(companyId, companies)}
+                                    disabled={!canSelectClient || isOutOfStock || atStockLimit}
                                     onClick={() => addToCart(product)}
-                                    className="size-7 shrink-0 rounded-md p-0 text-base"
+                                    className="size-7 shrink-0 rounded-md p-0 text-base disabled:opacity-40"
                                   >
                                     +
                                   </Button>
@@ -3929,160 +4043,226 @@ function Workspace() {
                     )}
                     </>
                     ) : null}
-                    {cartOpen && (
-                      <div
-                        className="fixed inset-0 z-50 flex justify-end bg-foreground/45 backdrop-blur-[1px]"
-                        onClick={() => setCartOpen(false)}
-                      >
-                        <section
-                          role="dialog"
-                          aria-modal="true"
-                          aria-labelledby="cart-title"
-                          className="h-dvh w-full max-w-[380px] overflow-y-auto bg-card p-5 shadow-2xl"
-                          onClick={(e) => e.stopPropagation()}
+                    {cartOpen && (() => {
+                      const cartStockValidation = validateCartAgainstStock(
+                        cart,
+                        stockMap,
+                        canViewExactStock,
+                      );
+                      const issueByProductId = new Map(
+                        cartStockValidation.issues.map((issue) => [issue.productId, issue]),
+                      );
+                      return (
+                        <div
+                          className="fixed inset-0 z-50 flex justify-end bg-foreground/45 backdrop-blur-[1px]"
+                          onClick={() => setCartOpen(false)}
                         >
-                          <div className="flex items-center justify-between gap-3 border-b border-app-border pb-4">
-                            <div>
-                              <h3 id="cart-title" className="text-xl font-bold">
-                                Seu Carrinho
-                              </h3>
-                              <p className="text-sm text-app-muted tabular-nums">
-                                {cart.length} produtos ·{" "}
-                                {cart.reduce((sum, item) => sum + item.quantity, 0)} unidades
-                              </p>
+                          <section
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="cart-title"
+                            className="h-dvh w-full max-w-[380px] overflow-y-auto bg-card p-5 shadow-2xl"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex items-center justify-between gap-3 border-b border-app-border pb-4">
+                              <div>
+                                <h3 id="cart-title" className="text-xl font-bold">
+                                  Seu Carrinho
+                                </h3>
+                                <p className="text-sm text-app-muted tabular-nums">
+                                  {cart.length} produtos ·{" "}
+                                  {cart.reduce((sum, item) => sum + item.quantity, 0)} unidades
+                                </p>
+                              </div>
+                              <button
+                                aria-label={t("Fechar carrinho")}
+                                onClick={() => setCartOpen(false)}
+                                className="grid size-9 place-items-center rounded-full bg-muted text-app-text transition hover:bg-muted/80"
+                              >
+                                <X className="size-4" />
+                              </button>
                             </div>
-                            <button
-                              aria-label={t("Fechar carrinho")}
-                              onClick={() => setCartOpen(false)}
-                              className="grid size-9 place-items-center rounded-full bg-muted text-app-text transition hover:bg-muted/80"
-                            >
-                              <X className="size-4" />
-                            </button>
-                          </div>
-                          <div className="divide-y divide-app-border">
-                            {cart.map(({ product, quantity }) => (
-                              <div key={product.id} className="flex items-center gap-3 py-4">
-                                <div className="product-photo flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-app-border/60 p-1">
-                                  {product.image_url ? (
-                                    <img
-                                      loading="lazy"
-                                      width={800}
-                                      height={800}
-                                      src={product.image_url}
-                                      alt=""
-                                      className="block h-full w-full object-contain"
-                                    />
-                                  ) : (
-                                    <Package className="size-7 text-app-border" />
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-sm font-semibold">{product.name}</p>
-                                  <p className="text-xs text-app-muted">
-                                    {Number(product.price ?? 0).toLocaleString("pt-MZ", {
-                                      minimumFractionDigits: 2,
-                                    })}{" "}
-                                    MT
-                                  </p>
-                                  <div className="mt-2 flex items-center gap-2">
+                            <div className="divide-y divide-app-border">
+                              {cart.map(({ product, quantity }) => {
+                                const stockRecord = stockMap[product.id];
+                                const stockInfo = getStockVisibility(stockRecord, canViewExactStock);
+                                const nextQtyCheck = checkProductStockForQuantity({
+                                  record: stockRecord,
+                                  requestedQuantity: quantity + 1,
+                                  canViewExactQuantity: canViewExactStock,
+                                });
+                                const stockIssue = issueByProductId.get(product.id);
+                                const showStockBadge =
+                                  stockInfo.tone !== "unset" || canViewExactStock;
+                                return (
+                                  <div
+                                    key={product.id}
+                                    className={`flex items-center gap-3 py-4 ${stockIssue ? "rounded-lg bg-destructive/5 px-2" : ""}`}
+                                  >
+                                    <div className="product-photo flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-app-border/60 p-1">
+                                      {product.image_url ? (
+                                        <img
+                                          loading="lazy"
+                                          width={800}
+                                          height={800}
+                                          src={product.image_url}
+                                          alt=""
+                                          className="block h-full w-full object-contain"
+                                        />
+                                      ) : (
+                                        <Package className="size-7 text-app-border" />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-sm font-semibold">{product.name}</p>
+                                      <p className="text-xs text-app-muted">
+                                        {Number(product.price ?? 0).toLocaleString("pt-MZ", {
+                                          minimumFractionDigits: 2,
+                                        })}{" "}
+                                        MT
+                                      </p>
+                                      {showStockBadge && (
+                                        <p
+                                          className={`mt-0.5 text-[11px] font-semibold ${
+                                            stockInfo.tone === "out"
+                                              ? "text-destructive"
+                                              : stockInfo.tone === "low"
+                                                ? "text-amber-700"
+                                                : stockInfo.tone === "ok"
+                                                  ? "text-emerald-700"
+                                                  : "text-app-muted"
+                                          }`}
+                                        >
+                                          {stockInfo.label}
+                                        </p>
+                                      )}
+                                      {stockIssue && (
+                                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                          <p className="text-[11px] font-medium text-destructive">
+                                            {stockIssue.reason}
+                                          </p>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              updateCartItemQuantity(product, stockIssue.maxQuantity)
+                                            }
+                                            className="rounded border border-destructive/40 bg-card px-1.5 py-0.5 text-[10px] font-semibold text-destructive hover:bg-destructive/10"
+                                          >
+                                            {stockIssue.maxQuantity > 0
+                                              ? `Ajustar para ${stockIssue.maxQuantity}`
+                                              : "Remover"}
+                                          </button>
+                                        </div>
+                                      )}
+                                      <div className="mt-2 flex items-center gap-2">
+                                        <button
+                                          onClick={() =>
+                                            updateCartItemQuantity(product, quantity - 1)
+                                          }
+                                          className="size-7 rounded-lg border"
+                                        >
+                                          −
+                                        </button>
+                                        <span className="min-w-5 text-center text-sm font-semibold">
+                                          {quantity}
+                                        </span>
+                                        <button
+                                          disabled={!nextQtyCheck.allowed}
+                                          title={
+                                            !nextQtyCheck.allowed
+                                              ? (nextQtyCheck.reason ?? "Limite de stock atingido")
+                                              : `Aumentar ${product.name}`
+                                          }
+                                          onClick={() =>
+                                            updateCartItemQuantity(product, quantity + 1)
+                                          }
+                                          className="size-7 rounded-lg border disabled:cursor-not-allowed disabled:opacity-40"
+                                        >
+                                          +
+                                        </button>
+                                      </div>
+                                    </div>
                                     <button
                                       onClick={() =>
-                                        setCart((c) =>
-                                          c
-                                            .map((i) =>
-                                              i.product.id === product.id
-                                                ? { ...i, quantity: Math.max(0, i.quantity - 1) }
-                                                : i,
-                                            )
-                                            .filter((i) => i.quantity > 0),
-                                        )
+                                        setCart((c) => c.filter((i) => i.product.id !== product.id))
                                       }
-                                      className="size-7 rounded-lg border"
+                                      className="text-xs font-semibold text-destructive"
                                     >
-                                      −
-                                    </button>
-                                    <span className="min-w-5 text-center text-sm font-semibold">
-                                      {quantity}
-                                    </span>
-                                    <button
-                                      onClick={() =>
-                                        setCart((c) =>
-                                          c.map((i) =>
-                                            i.product.id === product.id
-                                              ? { ...i, quantity: i.quantity + 1 }
-                                              : i,
-                                          ),
-                                        )
-                                      }
-                                      className="size-7 rounded-lg border"
-                                    >
-                                      +
+                                      {t("Remover")}
                                     </button>
                                   </div>
-                                </div>
-                                <button
-                                  onClick={() =>
-                                    setCart((c) => c.filter((i) => i.product.id !== product.id))
-                                  }
-                                  className="text-xs font-semibold text-destructive"
-                                >
-                                  {t("Remover")}
-                                </button>
+                                );
+                              })}
+                            </div>
+                            {!cart.length && (
+                              <p className="py-8 text-center text-sm text-app-muted">
+                                {t(
+                                  "O carrinho está vazio. Adicione produtos ao catálogo para continuar.",
+                                )}
+                              </p>
+                            )}
+                            {!cartStockValidation.ok && (
+                              <div
+                                role="alert"
+                                className="mt-4 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive"
+                              >
+                                {cartStockValidation.issues.length === 1
+                                  ? "Um produto no carrinho ultrapassa o stock disponível. Ajuste a quantidade ou remova-o antes de finalizar."
+                                  : `${cartStockValidation.issues.length} produtos no carrinho ultrapassam o stock disponível. Ajuste as quantidades antes de finalizar.`}
                               </div>
-                            ))}
-                          </div>
-                          {!cart.length && (
-                            <p className="py-8 text-center text-sm text-app-muted">
-                              {t(
-                                "O carrinho está vazio. Adicione produtos ao catálogo para continuar.",
-                              )}
-                            </p>
-                          )}
-                          <div className="mt-4 flex justify-between border-t border-app-border pt-4 text-sm font-bold">
-                            <span>Total</span>
-                            <span>
-                              {cart
-                                .reduce(
-                                  (total, item) =>
-                                    total + Number(item.product.price ?? 0) * item.quantity,
-                                  0,
-                                )
-                                .toLocaleString("pt-MZ", {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })}{" "}
-                              MT
-                            </span>
-                          </div>
-                          <div className="mt-4">
-                            <p className="text-sm font-semibold text-app-text">Cliente</p>
-                            <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-app-border bg-app-shell/60 px-3 py-3 text-sm font-semibold text-app-text">
-                              <Store className="size-4 shrink-0 text-app-accent" />
-                              <span className="min-w-0 truncate">
-                                {pendingOrderCompanyName.trim() ||
-                                  companies.find((c) => c.id === companyId)?.name ||
-                                  "—"}
+                            )}
+                            <div className="mt-4 flex justify-between border-t border-app-border pt-4 text-sm font-bold">
+                              <span>Total</span>
+                              <span>
+                                {cart
+                                  .reduce(
+                                    (total, item) =>
+                                      total + Number(item.product.price ?? 0) * item.quantity,
+                                    0,
+                                  )
+                                  .toLocaleString("pt-MZ", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}{" "}
+                                MT
                               </span>
                             </div>
-                          </div>
-                          <div className="mt-5 flex flex-col gap-2">
-                            <button
-                              onClick={() => setCartOpen(false)}
-                              className="rounded-xl border px-4 py-3 text-sm font-semibold"
-                            >
-                              {t("Continuar a escolher produtos")}
-                            </button>
-                            <button
-                              disabled={busy || !cart.length || (!pendingOrderCompanyName.trim() && !canStartOrder(companyId, companies))}
-                              onClick={() => void finalizeOrder()}
-                              className="rounded-xl bg-app-accent px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
-                            >
-                              {busy ? "A guardar…" : "Finalizar Encomenda"}
-                            </button>
-                          </div>
-                        </section>
-                      </div>
-                    )}
+                            <div className="mt-4">
+                              <p className="text-sm font-semibold text-app-text">Cliente</p>
+                              <div className="mt-2 flex items-center gap-2.5 rounded-xl border border-app-border bg-app-shell/60 px-3 py-3 text-sm font-semibold text-app-text">
+                                <Store className="size-4 shrink-0 text-app-accent" />
+                                <span className="min-w-0 truncate">
+                                  {pendingOrderCompanyName.trim() ||
+                                    companies.find((c) => c.id === companyId)?.name ||
+                                    "—"}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="mt-5 flex flex-col gap-2">
+                              <button
+                                onClick={() => setCartOpen(false)}
+                                className="rounded-xl border px-4 py-3 text-sm font-semibold"
+                              >
+                                {t("Continuar a escolher produtos")}
+                              </button>
+                              <button
+                                disabled={
+                                  busy ||
+                                  !cart.length ||
+                                  !cartStockValidation.ok ||
+                                  (!pendingOrderCompanyName.trim() &&
+                                    !canStartOrder(companyId, companies))
+                                }
+                                onClick={() => void finalizeOrder()}
+                                className="rounded-xl bg-app-accent px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                              >
+                                {busy ? "A guardar…" : "Finalizar Encomenda"}
+                              </button>
+                            </div>
+                          </section>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -4195,7 +4375,13 @@ function Workspace() {
                               >
                                 <option value="">{t("Seleccionar responsável")}</option>
                                 {users
-                                  .filter((u) => u.active && !u.isAdmin)
+                                  .filter(
+                                    (u) =>
+                                      u.active &&
+                                      !u.isAdmin &&
+                                      getEffectiveOperationalRole(u.id, u.isAdmin, roleMap) ===
+                                        "vendedor",
+                                  )
                                   .map((u) => (
                                     <option key={u.id} value={u.id}>
                                       {u.username}
@@ -6714,7 +6900,13 @@ function Workspace() {
                                       .slice(0, 10);
                                     const defaultOwner =
                                       linkedRoute?.assigned_user_id ??
-                                      users.find((u) => u.active && !u.isAdmin)?.id ??
+                                      users.find(
+                                        (u) =>
+                                          u.active &&
+                                          !u.isAdmin &&
+                                          getEffectiveOperationalRole(u.id, u.isAdmin, roleMap) ===
+                                            "vendedor",
+                                      )?.id ??
                                       "";
                                     setRescheduleDate(tomorrow);
                                     setRescheduleAssignedUser(defaultOwner);
@@ -6750,7 +6942,13 @@ function Workspace() {
                                   >
                                     <option value="">{t("Seleccionar responsável")}</option>
                                     {users
-                                      .filter((u) => u.active && !u.isAdmin)
+                                      .filter(
+                                        (u) =>
+                                          u.active &&
+                                          !u.isAdmin &&
+                                          getEffectiveOperationalRole(u.id, u.isAdmin, roleMap) ===
+                                            "vendedor",
+                                      )
                                       .map((u) => (
                                         <option key={u.id} value={u.id}>
                                           {u.username}
@@ -6943,86 +7141,132 @@ function Workspace() {
                             </div>
                           )}
 
-                          <div className="overflow-x-auto">
-                            <table className="w-full min-w-[640px] border-collapse text-left text-sm">
-                              <thead className="bg-app-shell/60 text-xs font-semibold text-app-muted">
-                                <tr>
-                                  <th className="border-b border-app-border px-5 py-3 sm:px-6">
-                                    Artigo
-                                  </th>
-                                  <th className="border-b border-app-border px-4 py-3">
-                                    Descrição
-                                  </th>
-                                  <th className="border-b border-app-border px-4 py-3 text-right">
-                                    Qtd.
-                                  </th>
-                                  <th className="border-b border-app-border px-4 py-3">Un.</th>
-                                  {canViewFinancials && (
-                                    <>
+                          {(() => {
+                            const showPreInvoiceStock = getStageDef(currentOrderStage).step < 4;
+                            const totalCols =
+                              (canViewFinancials ? 6 : 4) + (showPreInvoiceStock ? 1 : 0);
+                            return (
+                              <div className="overflow-x-auto">
+                                <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                                  <thead className="bg-app-shell/60 text-xs font-semibold text-app-muted">
+                                    <tr>
+                                      <th className="border-b border-app-border px-5 py-3 sm:px-6">
+                                        Artigo
+                                      </th>
+                                      <th className="border-b border-app-border px-4 py-3">
+                                        Descrição
+                                      </th>
                                       <th className="border-b border-app-border px-4 py-3 text-right">
-                                        Pr. Unitario
+                                        Qtd.
                                       </th>
-                                      <th className="border-b border-app-border px-5 py-3 text-right sm:px-6">
-                                        Valor
-                                      </th>
-                                    </>
-                                  )}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-app-border">
-                                {exportRows.map((row, index) => {
-                                  const item = items[index];
-                                  return (
-                                    <tr key={item?.id ?? `${row[0]}-${index}`}>
-                                      <td className="px-5 py-3 font-medium text-app-text tabular-nums sm:px-6">
-                                        {row[0]}
-                                      </td>
-                                      <td className="px-4 py-3 text-app-text">{row[1]}</td>
-                                      <td className="px-4 py-3 text-right font-semibold text-app-text tabular-nums">
-                                        {Number(row[2]).toFixed(2).replace(".", ",")}
-                                      </td>
-                                      <td className="px-4 py-3 text-app-muted">{row[3]}</td>
+                                      <th className="border-b border-app-border px-4 py-3">Un.</th>
+                                      {showPreInvoiceStock && (
+                                        <th className="border-b border-app-border px-4 py-3">
+                                          Stock
+                                        </th>
+                                      )}
                                       {canViewFinancials && (
                                         <>
-                                          <td className="px-4 py-3 text-right text-app-text tabular-nums">
-                                            {Number(row[4]).toFixed(2).replace(".", ",")}
-                                          </td>
-                                          <td className="px-5 py-3 text-right font-semibold text-app-text tabular-nums sm:px-6">
-                                            {Number(row[5]).toFixed(2).replace(".", ",")}
-                                          </td>
+                                          <th className="border-b border-app-border px-4 py-3 text-right">
+                                            Pr. Unitario
+                                          </th>
+                                          <th className="border-b border-app-border px-5 py-3 text-right sm:px-6">
+                                            Valor
+                                          </th>
                                         </>
                                       )}
                                     </tr>
-                                  );
-                                })}
-                                {!exportRows.length && (
-                                  <tr>
-                                    <td
-                                      colSpan={canViewFinancials ? 6 : 4}
-                                      className="px-5 py-10 text-center text-sm text-app-muted"
-                                    >
-                                      Este relatório ainda não contém artigos.
-                                    </td>
-                                  </tr>
-                                )}
-                              </tbody>
-                              {canViewFinancials && exportRows.length > 0 && orderTotal > 0 && (
-                                <tfoot className="bg-app-shell/40">
-                                  <tr>
-                                    <td
-                                      colSpan={5}
-                                      className="border-t border-app-border px-4 py-3 text-right text-sm font-semibold text-app-text"
-                                    >
-                                      Total
-                                    </td>
-                                    <td className="border-t border-app-border px-5 py-3 text-right text-sm font-bold text-app-text tabular-nums sm:px-6">
-                                      {formatMzn(orderTotal)}
-                                    </td>
-                                  </tr>
-                                </tfoot>
-                              )}
-                            </table>
-                          </div>
+                                  </thead>
+                                  <tbody className="divide-y divide-app-border">
+                                    {exportRows.map((row, index) => {
+                                      const item = items[index];
+                                      const rec = item?.product_id
+                                        ? stockMap[item.product_id]
+                                        : undefined;
+                                      const stockInfo = getStockVisibility(rec, canViewExactStock);
+                                      const stockCheck = item
+                                        ? checkProductStockForQuantity({
+                                            record: rec,
+                                            requestedQuantity: item.quantity,
+                                            canViewExactQuantity: canViewExactStock,
+                                          })
+                                        : null;
+                                      return (
+                                        <tr key={item?.id ?? `${row[0]}-${index}`}>
+                                          <td className="px-5 py-3 font-medium text-app-text tabular-nums sm:px-6">
+                                            {row[0]}
+                                          </td>
+                                          <td className="px-4 py-3 text-app-text">{row[1]}</td>
+                                          <td className="px-4 py-3 text-right font-semibold text-app-text tabular-nums">
+                                            {Number(row[2]).toFixed(2).replace(".", ",")}
+                                          </td>
+                                          <td className="px-4 py-3 text-app-muted">{row[3]}</td>
+                                          {showPreInvoiceStock && (
+                                            <td className="px-4 py-3 text-xs">
+                                              {stockCheck && !stockCheck.allowed ? (
+                                                <span className="inline-flex rounded-full bg-destructive/10 px-2 py-0.5 font-semibold text-destructive">
+                                                  {canViewExactStock
+                                                    ? `Insuficiente (${stockCheck.availableQuantity ?? 0})`
+                                                    : "Insuficiente"}
+                                                </span>
+                                              ) : (
+                                                <span
+                                                  className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${
+                                                    stockInfo.tone === "low"
+                                                      ? "bg-amber-50 text-amber-800"
+                                                      : stockInfo.tone === "ok"
+                                                        ? "bg-app-accent/15 text-success"
+                                                        : "bg-muted text-app-muted"
+                                                  }`}
+                                                >
+                                                  {stockInfo.label}
+                                                </span>
+                                              )}
+                                            </td>
+                                          )}
+                                          {canViewFinancials && (
+                                            <>
+                                              <td className="px-4 py-3 text-right text-app-text tabular-nums">
+                                                {Number(row[4]).toFixed(2).replace(".", ",")}
+                                              </td>
+                                              <td className="px-5 py-3 text-right font-semibold text-app-text tabular-nums sm:px-6">
+                                                {Number(row[5]).toFixed(2).replace(".", ",")}
+                                              </td>
+                                            </>
+                                          )}
+                                        </tr>
+                                      );
+                                    })}
+                                    {!exportRows.length && (
+                                      <tr>
+                                        <td
+                                          colSpan={totalCols}
+                                          className="px-5 py-10 text-center text-sm text-app-muted"
+                                        >
+                                          Este relatório ainda não contém artigos.
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </tbody>
+                                  {canViewFinancials && exportRows.length > 0 && orderTotal > 0 && (
+                                    <tfoot className="bg-app-shell/40">
+                                      <tr>
+                                        <td
+                                          colSpan={totalCols - 1}
+                                          className="border-t border-app-border px-4 py-3 text-right text-sm font-semibold text-app-text"
+                                        >
+                                          Total
+                                        </td>
+                                        <td className="border-t border-app-border px-5 py-3 text-right text-sm font-bold text-app-text tabular-nums sm:px-6">
+                                          {formatMzn(orderTotal)}
+                                        </td>
+                                      </tr>
+                                    </tfoot>
+                                  )}
+                                </table>
+                              </div>
+                            );
+                          })()}
 
                           <OrderWorkflowTimeline
                             orderId={activeReportOrder.id}
@@ -7593,6 +7837,7 @@ function Workspace() {
                       id: u.id,
                       username: u.username,
                       isAdmin: u.isAdmin,
+                      role: getEffectiveOperationalRole(u.id, u.isAdmin, roleMap),
                     }))}
                     getOrderDisplayId={getGlobalOrderDisplayId}
                     getOrderTotal={getOrderTotalById}
@@ -7628,11 +7873,13 @@ function Workspace() {
                     }
                     onSendToWarehouse={(order) => handleSendOrderToWarehouse(order)}
                     onOpenOrder={(orderId) => {
+                      void refreshOrders();
                       setActiveReportVisitId(null);
                       setActiveReportOrderId(orderId);
                       setPage("history");
                     }}
                     onSaveStock={handleSaveStock}
+                    onRefresh={() => void refreshOrders()}
                     onBackHome={() => navigatePage("home")}
                   />
                 )}

@@ -144,9 +144,7 @@ export function OrderWorkflowTimeline({
   const canRecordException = currentRole === "admin" || currentRole === "armazem_responsavel";
 
   const warehouseUsers = staffOptions.filter((s) => s.role === "armazem_responsavel");
-  const deliveryUsers = staffOptions.filter(
-    (s) => s.role === "armazem_responsavel" || s.role === "vendedor",
-  );
+  const deliveryUsers = staffOptions.filter((s) => s.role === "armazem_responsavel");
 
   const timeline = meta.timeline ?? [];
   const exceptions = meta.exceptions ?? [];
@@ -378,12 +376,12 @@ export function OrderWorkflowTimeline({
           <div className="flex flex-wrap gap-2">
             {warehouseUsers.length > 0 && (
               <select
-                aria-label="Atribuir responsável de armazém"
+                aria-label="Armazenista designado (opcional)"
                 value={warehouseAssigneeId}
                 onChange={(e) => setWarehouseAssigneeId(e.target.value)}
                 className="app-select h-9 bg-white text-xs"
               >
-                <option value="">Armazém (qualquer responsável)</option>
+                <option value="">Armazenista (qualquer)</option>
                 {warehouseUsers.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.username} ({operationalRoleLabel(u.role)})
@@ -528,7 +526,7 @@ export function OrderWorkflowTimeline({
 
                   {nextStage.id === "saiu_entrega" && deliveryUsers.length > 0 && (
                     <label className="block text-[11px] font-semibold text-app-text">
-                      Atribuir ao Armazenista / Entrega
+                      Responsável pela entrega (opcional)
                       <select
                         value={deliveryAssigneeId}
                         onChange={(e) => setDeliveryAssigneeId(e.target.value)}
