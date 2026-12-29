@@ -9,6 +9,8 @@ import {
 import {
   canBeAssignedToRoute,
   canUserViewOrderByRole,
+  checkProductStockForQuantity,
+  getStockVisibility,
   encodeOrderMetaNote,
 } from "@/lib/operations-platform";
 
@@ -63,6 +65,33 @@ describe("Order workflow", () => {
     );
   });
 });
+describe("Seller stock visibility and backorders", () => {
+  it("shows exact remaining quantity to sellers when stock is 10 or less", () => {
+    const stock = { quantity: 7, lowThreshold: 10, updatedAt: "2026-12-29T08:00:00.000Z" };
+    const visibility = getStockVisibility(stock, false);
+    expect(visibility.label).toContain("7");
+    expect(visibility.tone).toBe("low");
+    expect(visibility.showExactQuantity).toBe(true);
+  });
+
+  it("does not silently treat an unregistered stock value as available", () => {
+    const visibility = getStockVisibility(undefined, false);
+    expect(visibility.label).toBe("Stock não registado");
+    expect(visibility.tone).toBe("unset");
+  });
+
+  it("allows a zero-stock product to be included after the seller confirms the warning", () => {
+    const check = checkProductStockForQuantity({
+      record: { quantity: 0, lowThreshold: 10, updatedAt: "2026-12-29T08:00:00.000Z" },
+      requestedQuantity: 1,
+      canViewExactQuantity: false,
+    });
+    expect(check.allowed).toBe(true);
+    expect(check.tone).toBe("out");
+    expect(check.availableQuantity).toBe(0);
+  });
+});
+
 describe("Operational role access", () => {
   it("allows only sellers to be assigned to customer visit routes", () => {
     expect(canBeAssignedToRoute("vendedor")).toBe(true);
