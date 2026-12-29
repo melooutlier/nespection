@@ -54,6 +54,13 @@ export const setUserOperationalRoleFn = createServerFn({ method: "POST" })
     return setUserOperationalRoleOnServer(context.userId, data);
   });
 
+export const listOperationalOrdersFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { listOperationalOrdersOnServer } = await import("./rbac.server");
+    return listOperationalOrdersOnServer(context.userId);
+  });
+
 export const advanceOrderStageFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
