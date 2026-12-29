@@ -58,3 +58,54 @@ describe("Order workflow", () => {
     );
   });
 });
+describe("Operational role access", () => {
+  it("allows only sellers to be assigned to customer visit routes", () => {
+    expect(canBeAssignedToRoute("vendedor")).toBe(true);
+    expect(canBeAssignedToRoute("armazem_responsavel")).toBe(false);
+    expect(canBeAssignedToRoute("admin")).toBe(false);
+  });
+
+  it("shows a dispatched order only to its assigned warehouse operator", () => {
+    const order = {
+      created_by: "seller-1",
+      status: "submitted",
+      notes: encodeOrderMetaNote(
+        {
+          stage: "faturado",
+          sentToWarehouseAt: "2026-12-29T08:00:00.000Z",
+          assignedWarehouseUserId: "warehouse-1",
+        },
+        null,
+      ),
+    };
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "warehouse-1",
+        order,
+      }),
+    ).toBe(true);
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "warehouse-2",
+        order,
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps warehouse orders hidden until the administrator dispatches them", () => {
+    const order = {
+      created_by: "seller-1",
+      status: "submitted",
+      notes: encodeOrderMetaNote({ stage: "faturado" }, null),
+    };
+    expect(
+      canUserViewOrderByRole({
+        role: "armazem_responsavel",
+        userId: "warehouse-1",
+        order,
+      }),
+    ).toBe(false);
+  });
+});
