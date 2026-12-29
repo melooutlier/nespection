@@ -15,6 +15,7 @@ import {
   routeStopStatusLabel,
   type RouteStopStatus,
 } from "@/lib/domain-architecture";
+import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge";
 
 export interface RouteEditorZoneOption {
   id: string;
@@ -48,18 +49,17 @@ interface RouteStopOrderListProps {
   emptyText?: string;
 }
 
-function stopStatusClasses(status: RouteStopStatus): string {
+function stopStatusTone(status: RouteStopStatus): StatusBadgeTone {
   switch (status) {
     case "concluida":
-      return "bg-emerald-50 text-emerald-700 border-emerald-200";
+      return "emerald";
     case "em_curso":
-      return "bg-sky-50 text-sky-700 border-sky-200";
+      return "sky";
     case "reagendada":
-      return "bg-amber-50 text-amber-700 border-amber-200";
+      return "amber";
     case "ignorada":
-      return "bg-slate-100 text-slate-600 border-slate-200";
     case "pendente":
-      return "bg-slate-50 text-slate-700 border-slate-200";
+      return "slate";
   }
 }
 
@@ -153,14 +153,20 @@ export function RouteStopOrderList({
               setDraggedIndex(null);
               setDragOverIndex(null);
             }}
-            className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
+            className={`relative flex items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
               locked
                 ? "border-slate-200 bg-slate-50/80 opacity-85"
                 : isDragOver
                   ? "border-emerald-400 bg-emerald-50/50"
-                  : "border-slate-200 bg-white hover:border-slate-300"
+                  : "border-slate-200/80 bg-white hover:border-slate-300"
             }`}
           >
+            {index < stops.length - 1 && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-2.5 left-[2.375rem] h-2.5 w-px bg-slate-300"
+              />
+            )}
             <div
               className={`flex shrink-0 items-center gap-1.5 ${
                 locked ? "text-slate-300" : "cursor-grab text-slate-400 active:cursor-grabbing"
@@ -168,7 +174,15 @@ export function RouteStopOrderList({
               title={locked ? "Paragem concluída (posição bloqueada)" : "Arraste para reordenar"}
             >
               {locked ? <Lock className="size-3.5" /> : <GripVertical className="size-4" />}
-              <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-slate-900 px-1.5 text-xs font-semibold text-white tabular-nums">
+              <span
+                className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-xs font-semibold text-white tabular-nums ${
+                  stop.status === "concluida"
+                    ? "bg-emerald-600"
+                    : stop.status === "em_curso"
+                      ? "bg-sky-600"
+                      : "bg-slate-900"
+                }`}
+              >
                 {index + 1}
               </span>
             </div>
@@ -176,11 +190,7 @@ export function RouteStopOrderList({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="truncate text-sm font-semibold text-slate-900">{stop.clientName}</p>
-                <span
-                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${stopStatusClasses(stop.status)}`}
-                >
-                  {routeStopStatusLabel(stop.status)}
-                </span>
+                <StatusBadge label={routeStopStatusLabel(stop.status)} tone={stopStatusTone(stop.status)} />
               </div>
               {(stop.zoneLabel || stop.address) ? (
                 <p className="truncate text-xs text-slate-500">

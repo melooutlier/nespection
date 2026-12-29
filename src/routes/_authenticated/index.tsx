@@ -12,9 +12,11 @@ import {
   Download,
   Eye,
   Home,
+  Inbox,
   LogOut,
   MapPin,
   Menu,
+  MoreHorizontal,
   Plus,
   Search,
   Store,
@@ -43,8 +45,24 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
+import {
+  createIdempotencyKey,
+  formatCurrencyMT,
+  getAvatarToneClass,
+  getInitials,
+  pluralizePt,
+} from "@/lib/formatters";
 import {
   buildOrderExportRows,
   buildXlsx,
@@ -789,12 +807,14 @@ function Workspace() {
     let draftOrderId: string | null = null;
     let provisionalCompanyId: string | null = null;
     try {
+      const orderIdempotencyKey = createIdempotencyKey("ord");
       const serverResult = await submitOrderServer({
         data: {
           ...(companyId ? { companyId } : {}),
           ...(!companyId && companyNameTrimmed ? { newCompanyName: companyNameTrimmed } : {}),
           routeVisitId: completedFromVisitId,
           notes: completedFromVisitId ? currentVisitNote : null,
+          idempotencyKey: orderIdempotencyKey,
           items: cart.map(({ product, quantity }) => ({
             productId: product.id,
             productCode: product.code,
@@ -1254,18 +1274,21 @@ function Workspace() {
   async function openRouteVisit(visit: RouteVisit) {
     let currentVisit = visit;
     const stopStatus = toRouteStopStatus(visit.status, visit.notes);
-    // Only open/check-in planned visits; never reopen already closed visits.
+    // Atomic check-in guard: only planned visits can transition to in_progress (idempotent against double-tap).
     if (stopStatus === "pendente") {
       const now = new Date().toISOString();
-      const { error } = await supabase
+      const { data: updatedVisit, error } = await supabase
         .from("route_visits")
         .update({ status: "in_progress", started_at: visit.started_at ?? now, updated_at: now })
-        .eq("id", visit.id);
+        .eq("id", visit.id)
+        .eq("status", "planned")
+        .select("*")
+        .maybeSingle();
       if (error) {
         toast.error(error.message);
         return;
       }
-      currentVisit = {
+      currentVisit = updatedVisit ?? {
         ...visit,
         status: "in_progress",
         started_at: visit.started_at ?? now,
@@ -2065,6 +2088,28 @@ function Workspace() {
   }
 
   async function deleteProduct(product: Product) {
+    const referencedCount = orderItems.filter((item) => item.product_id === product.id).length;
+    if (referencedCount > 0) {
+      setConfirmation({
+        message:
+          `"${product.name}" tem ${pluralizePt(referencedCount, "encomenda associada", "encomendas associadas")}. ` +
+          "Para preservar o histórico, o produto será desactivado em vez de eliminado permanentemente.",
+        action: async () => {
+          const { error } = await supabase
+            .from("products")
+            .update({ active: false })
+            .eq("id", product.id);
+          if (error) toast.error(error.message);
+          else {
+            if (editingProduct?.id === product.id) cancelProductEdit();
+            toast.success("Produto desactivado (histórico preservado).");
+            await loadData();
+          }
+        },
+      });
+      return;
+    }
+
     setConfirmation({
       message:
         'Tem a certeza de que pretende remover "' +
@@ -3267,16 +3312,16 @@ function Workspace() {
                             <button
                               onClick={() => setCatalogExpanded((value) => !value)}
                               aria-expanded={catalogExpanded}
-                              className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${catalogActive ? "bg-app-nav-hover text-app-nav-foreground font-semibold" : "text-app-nav-foreground/80 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                              className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${catalogActive ? "bg-emerald-500/15 text-emerald-400 font-semibold" : "text-app-nav-foreground/75 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                             >
                               {catalogActive && (
                                 <span
                                   aria-hidden="true"
-                                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-app-accent"
+                                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-emerald-400"
                                 />
                               )}
                               <Icon
-                                className={`size-4 shrink-0 ${catalogActive ? "text-app-accent" : "text-app-nav-foreground/70"}`}
+                                className={`size-4 shrink-0 ${catalogActive ? "text-emerald-400" : "text-app-nav-foreground/65"}`}
                               />
                               <span className="flex-1 whitespace-nowrap">{t("Catálogo")}</span>
                             </button>
@@ -3290,7 +3335,7 @@ function Workspace() {
                                   <button
                                     key={child.id}
                                     onClick={() => navigatePage(child.id)}
-                                    className={`min-h-9 w-full rounded-[0.5rem] pl-9 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-app-nav-hover font-semibold text-app-accent" : "text-app-nav-foreground/70 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                                    className={`min-h-9 w-full rounded-[0.5rem] pl-9 pr-3 text-left text-[13px] transition ${page === child.id ? "bg-emerald-500/15 font-semibold text-emerald-400" : "text-app-nav-foreground/70 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                                   >
                                     {t(child.label)}
                                   </button>
@@ -3305,21 +3350,21 @@ function Workspace() {
                         <button
                           key={item.id}
                           onClick={() => navigatePage(item.id)}
-                          className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${isActive ? "bg-app-nav-hover text-app-nav-foreground font-semibold" : "text-app-nav-foreground/80 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
+                          className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-[0.625rem] px-3 text-left text-[13px] font-medium transition ${isActive ? "bg-emerald-500/15 text-emerald-400 font-semibold" : "text-app-nav-foreground/75 hover:bg-app-nav-hover hover:text-app-nav-foreground"}`}
                         >
                           {isActive && (
                             <span
                               aria-hidden="true"
-                              className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-app-accent"
+                              className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-emerald-400"
                             />
                           )}
                           <Icon
-                            className={`size-4 shrink-0 ${isActive ? "text-app-accent" : "text-app-nav-foreground/70"}`}
+                            className={`size-4 shrink-0 ${isActive ? "text-emerald-400" : "text-app-nav-foreground/65"}`}
                           />
                           <span className="min-w-0 flex-1 truncate">{t(item.label)}</span>
                           {item.count ? (
                             <span
-                              className={`text-[11px] font-semibold tabular-nums ${isActive ? "text-app-accent" : "text-app-nav-foreground/60"}`}
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${isActive ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-app-nav-foreground/75"}`}
                             >
                               {item.count}
                             </span>
@@ -3945,62 +3990,119 @@ function Workspace() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                           <button
                             type="button"
                             onClick={() => openReportsFiltered("submitted", "")}
-                            className="app-card-interactive px-5 py-4 text-left"
+                            className="app-card-interactive flex flex-col justify-between p-5 text-left"
                           >
-                            <p className="text-xs font-medium text-app-muted">
-                              Por aprovar ou enviar
-                            </p>
-                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs font-semibold text-app-muted">
+                                Por aprovar ou enviar
+                              </p>
+                              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                                <Clock3 className="size-4" />
+                              </span>
+                            </div>
+                            <p className="mt-2 text-3xl font-bold tracking-tight text-app-text tabular-nums">
                               {ordersAwaitingAdminCount}
                             </p>
-                            <p className="mt-1 text-xs text-app-muted">Etapas 01 a 04</p>
+                            <div className="mt-3 space-y-1.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-amber-500 transition-all duration-300"
+                                  style={{
+                                    width: `${nonDraftOrders.length > 0 ? Math.min(100, Math.round((ordersAwaitingAdminCount / nonDraftOrders.length) * 100)) : 0}%`,
+                                  }}
+                                />
+                              </div>
+                              <p className="text-xs text-app-muted">Etapas 01 a 04</p>
+                            </div>
                           </button>
+
                           <button
                             type="button"
                             onClick={() => openReportsFiltered("all", "")}
-                            className="app-card-interactive px-5 py-4 text-left"
+                            className="app-card-interactive flex flex-col justify-between p-5 text-left"
                           >
-                            <p className="text-xs font-medium text-app-muted">
-                              Total de encomendas
-                            </p>
-                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs font-semibold text-app-muted">
+                                Total de encomendas
+                              </p>
+                              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+                                <ClipboardList className="size-4" />
+                              </span>
+                            </div>
+                            <p className="mt-2 text-3xl font-bold tracking-tight text-app-text tabular-nums">
                               {nonDraftOrders.length}
                             </p>
-                            <p className="mt-1 text-xs text-app-muted">
-                              {activeCompanies.length} clientes ativos
-                            </p>
+                            <div className="mt-3 space-y-1.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                  style={{ width: nonDraftOrders.length > 0 ? "100%" : "0%" }}
+                                />
+                              </div>
+                              <p className="text-xs text-app-muted">
+                                {pluralizePt(activeCompanies.length, "cliente activo", "clientes activos")}
+                              </p>
+                            </div>
                           </button>
+
                           <button
                             type="button"
                             onClick={() => navigatePage("routes")}
-                            className="app-card-interactive px-5 py-4 text-left"
+                            className="app-card-interactive flex flex-col justify-between p-5 text-left"
                           >
-                            <p className="text-xs font-medium text-app-muted">Rotas concluídas</p>
-                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs font-semibold text-app-muted">Rotas concluídas</p>
+                              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+                                <RouteIcon className="size-4" />
+                              </span>
+                            </div>
+                            <p className="mt-2 text-3xl font-bold tracking-tight text-app-text tabular-nums">
                               {routePercent}%
                             </p>
-                            <p className="mt-1 text-xs text-app-muted tabular-nums">
-                              {completedRoutes} de {routes.length} rotas
-                            </p>
+                            <div className="mt-3 space-y-1.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-sky-500 transition-all duration-300"
+                                  style={{ width: `${routePercent}%` }}
+                                />
+                              </div>
+                              <p className="text-xs text-app-muted tabular-nums">
+                                {completedRoutes} de {pluralizePt(routes.length, "rota", "rotas")}
+                              </p>
+                            </div>
                           </button>
+
                           <button
                             type="button"
                             onClick={() => navigatePage("routes")}
-                            className="app-card-interactive px-5 py-4 text-left"
+                            className="app-card-interactive flex flex-col justify-between p-5 text-left"
                           >
-                            <p className="text-xs font-medium text-app-muted">
-                              Visitas concluídas
-                            </p>
-                            <p className="mt-1.5 text-3xl font-bold text-app-text tabular-nums">
+                            <div className="flex items-start justify-between gap-3">
+                              <p className="text-xs font-semibold text-app-muted">
+                                Visitas concluídas
+                              </p>
+                              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400">
+                                <CheckCircle2 className="size-4" />
+                              </span>
+                            </div>
+                            <p className="mt-2 text-3xl font-bold tracking-tight text-app-text tabular-nums">
                               {visitPercent}%
                             </p>
-                            <p className="mt-1 text-xs text-app-muted tabular-nums">
-                              {completedVisits} de {routeVisits.length} visitas
-                            </p>
+                            <div className="mt-3 space-y-1.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-violet-500 transition-all duration-300"
+                                  style={{ width: `${visitPercent}%` }}
+                                />
+                              </div>
+                              <p className="text-xs text-app-muted tabular-nums">
+                                {completedVisits} de {pluralizePt(routeVisits.length, "visita", "visitas")}
+                              </p>
+                            </div>
                           </button>
                         </div>
 
@@ -4020,7 +4122,7 @@ function Workspace() {
                             </div>
                             {recentOrders.length > 0 ? (
                               <div className="overflow-x-auto">
-                                <table className="w-full min-w-[600px] border-collapse text-left text-[13px]">
+                                <table className="w-full min-w-[620px] border-collapse text-left text-[13px]">
                                   <thead className="app-table-head">
                                     <tr>
                                       <th className="px-4 py-3">ID</th>
@@ -4036,10 +4138,22 @@ function Workspace() {
                                       const client = companies.find(
                                         (company) => company.id === order.company_id,
                                       );
+                                      const clientName = client?.short_name || client?.name || "Cliente";
                                       const stage = resolveOrderStage(order.status, order.notes);
                                       const stageDef = getStageDef(stage);
                                       const { meta } = parseOrderMetaNote(order.notes);
-                                      const complete = order.status === "completed";
+                                      const badgeTone: StatusBadgeTone =
+                                        order.status === "completed"
+                                          ? "emerald"
+                                          : order.status === "cancelled"
+                                            ? "rose"
+                                            : stage === "saiu_entrega"
+                                              ? "sky"
+                                              : stage === "faturado" && !meta.sentToWarehouseAt
+                                                ? "amber"
+                                                : stageDef.step >= 5
+                                                  ? "sky"
+                                                  : "amber";
                                       const openOrder = () => {
                                         setActiveReportVisitId(null);
                                         setActiveReportOrderId(order.id);
@@ -4051,26 +4165,27 @@ function Workspace() {
                                             {getGlobalOrderDisplayId(order)}
                                           </td>
                                           <td className="px-4 py-3">
-                                            <button
-                                              type="button"
-                                              onClick={openOrder}
-                                              className="app-table-link max-w-[200px] truncate"
-                                            >
-                                              {client?.short_name || client?.name || "Cliente"}
-                                            </button>
+                                            <div className="flex items-center gap-2.5">
+                                              <span
+                                                aria-hidden="true"
+                                                className={`grid size-8 shrink-0 place-items-center rounded-full border text-[11px] font-bold ${getAvatarToneClass(clientName)}`}
+                                              >
+                                                {getInitials(clientName)}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={openOrder}
+                                                className="app-table-link max-w-[180px] truncate"
+                                              >
+                                                {clientName}
+                                              </button>
+                                            </div>
                                           </td>
                                           <td className="px-4 py-3">
-                                            <span
-                                              className={`text-xs font-semibold ${
-                                                complete
-                                                  ? "text-success"
-                                                  : stage === "faturado" && !meta.sentToWarehouseAt
-                                                    ? "text-warning-foreground"
-                                                    : "text-app-text"
-                                              }`}
-                                            >
-                                              {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
-                                            </span>
+                                            <StatusBadge
+                                              label={`${String(stageDef.step).padStart(2, "0")}. ${stageDef.label}`}
+                                              tone={badgeTone}
+                                            />
                                           </td>
                                           <td className="px-4 py-3 text-xs text-app-muted tabular-nums">
                                             {meta.invoiceNumber || "—"}
@@ -5234,12 +5349,18 @@ function Workspace() {
                                   return (
                                     <div
                                       key={visit.id}
-                                      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                                      className={`relative flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
                                         isNext
                                           ? "border-app-accent/60 bg-app-accent/[0.04]"
                                           : "border-app-border bg-card"
                                       }`}
                                     >
+                                      {index < stops.length - 1 && (
+                                        <span
+                                          aria-hidden="true"
+                                          className="pointer-events-none absolute -bottom-2.5 left-[1.7rem] h-2.5 w-px bg-slate-300 dark:bg-slate-600"
+                                        />
+                                      )}
                                       <div className="flex min-w-0 flex-1 items-start gap-3">
                                         <span
                                           className={`mt-0.5 inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 text-xs font-bold tabular-nums ${
@@ -5247,7 +5368,7 @@ function Workspace() {
                                               ? "bg-emerald-600 text-white"
                                               : isNext
                                                 ? "bg-app-accent text-app-active-foreground"
-                                                : "bg-slate-900 text-white"
+                                                : "bg-slate-900 text-white dark:bg-slate-700"
                                           }`}
                                         >
                                           {index + 1}
@@ -5258,25 +5379,20 @@ function Workspace() {
                                               {company?.name ?? "Cliente"}
                                             </p>
                                             {isNext && (
-                                              <span className="rounded-md bg-app-accent/15 px-2 py-0.5 text-[11px] font-semibold text-success">
-                                                Próxima paragem
-                                              </span>
+                                              <StatusBadge label="Próxima paragem" tone="emerald" />
                                             )}
-                                            <span
-                                              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                            <StatusBadge
+                                              label={routeStopStatusLabel(stopStatus)}
+                                              tone={
                                                 stopStatus === "concluida"
-                                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                                  ? "emerald"
                                                   : stopStatus === "em_curso"
-                                                    ? "border-sky-200 bg-sky-50 text-sky-700"
+                                                    ? "sky"
                                                     : stopStatus === "reagendada"
-                                                      ? "border-amber-200 bg-amber-50 text-amber-700"
-                                                      : stopStatus === "ignorada"
-                                                        ? "border-slate-200 bg-slate-100 text-slate-600"
-                                                        : "border-slate-200 bg-slate-50 text-slate-700"
-                                              }`}
-                                            >
-                                              {routeStopStatusLabel(stopStatus)}
-                                            </span>
+                                                      ? "amber"
+                                                      : "slate"
+                                              }
+                                            />
                                           </div>
                                           <p className="mt-0.5 text-xs text-app-muted">
                                             {zone ? `${zone.area} / ${zone.name}` : "Sem zona"}
@@ -5722,137 +5838,148 @@ function Workspace() {
                                       )?.name ?? "—"}
                                     </span>
                                   </div>
-                                  <div className="col-span-2 min-w-0 whitespace-nowrap md:col-span-1">
-                                    <span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">
-                                      Preço:{" "}
-                                    </span>
-                                    <span className="text-sm font-bold tabular-nums text-app-text">
-                                      {Number(product.price ?? 0).toLocaleString("pt-MZ", {
-                                        minimumFractionDigits: 2,
-                                        maximumFractionDigits: 2,
-                                      })}{" "}
-                                      MT
-                                    </span>
+                                    <div className="col-span-2 min-w-0 whitespace-nowrap md:col-span-1">
+                                      <span className="text-[10px] font-semibold uppercase text-app-muted xl:hidden">
+                                        Preço:{" "}
+                                      </span>
+                                      <span className="text-sm font-bold tabular-nums text-app-text">
+                                        {formatCurrencyMT(product.price ?? 0)}
+                                      </span>
+                                    </div>
                                   </div>
+                                  <div className="flex min-w-0 items-center justify-end gap-3 border-t border-app-border pt-2.5 md:col-start-2 md:row-start-1 md:border-0 md:pt-0 xl:col-start-auto xl:row-start-auto">
+                                    <label className="inline-flex items-center gap-2 text-xs text-app-muted">
+                                      <Switch
+                                        checked={product.active}
+                                        aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
+                                        onCheckedChange={() => void toggleProduct(product)}
+                                      />
+                                      <span className="hidden sm:inline">
+                                        {product.active ? "Activo" : "Inactivo"}
+                                      </span>
+                                    </label>
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <button
+                                          type="button"
+                                          aria-label={`Acções para ${product.name}`}
+                                          className="app-icon-button"
+                                        >
+                                          <MoreHorizontal className="size-4" />
+                                        </button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent align="end" className="w-44">
+                                        <DropdownMenuItem onClick={() => startProductEdit(product)}>
+                                          <Pencil className="mr-2 size-3.5 text-app-blue" />
+                                          Editar
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onClick={() => void deleteProduct(product)}
+                                          className="text-destructive focus:text-destructive"
+                                        >
+                                          <Trash2 className="mr-2 size-3.5" />
+                                          Eliminar
+                                        </DropdownMenuItem>
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  </div>
+                                </article>
+                              ))}
+                              {!filteredAdminProducts.length && (
+                                <div className="px-4 py-10 text-center text-sm text-app-muted">
+                                  Nenhum produto encontrado.
                                 </div>
-                                <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-t border-app-border pt-2.5 md:col-start-2 md:row-start-1 md:justify-end md:border-0 md:pt-0 xl:col-start-auto xl:row-start-auto">
-                                  <button
-                                    aria-label={`Editar ${product.name}`}
-                                    onClick={() => startProductEdit(product)}
-                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
-                                  >
-                                    <Pencil className="size-3.5 text-app-blue" />
-                                    <span>Editar</span>
-                                  </button>
-                                  <button
-                                    aria-label={`Eliminar ${product.name}`}
-                                    onClick={() => void deleteProduct(product)}
-                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive"
-                                  >
-                                    <Trash2 className="size-3.5 text-destructive" />
-                                    <span>Eliminar</span>
-                                  </button>
-                                  <button
-                                    aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
-                                    onClick={() => void toggleProduct(product)}
-                                    className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs"
-                                  >
-                                    <span>{product.active ? "Desactivar" : "Activar"}</span>
-                                  </button>
-                                </div>
-                              </article>
-                            ))}
-                            {!filteredAdminProducts.length && (
-                              <div className="px-4 py-10 text-center text-sm text-app-muted">
-                                Nenhum produto encontrado.
-                              </div>
-                            )}
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-                            {filteredAdminProducts.map((product) => (
-                              <article
-                                key={product.id}
-                                className="flex flex-col overflow-hidden rounded-xl border border-app-border bg-card shadow-xs transition hover:border-app-accent/70 hover:shadow-sm"
-                              >
-                                <div className="product-photo relative flex h-40 items-center justify-center overflow-hidden p-3">
-                                  {product.image_url ? (
-                                    <img
-                                      loading="lazy"
-                                      width={400}
-                                      height={400}
-                                      src={product.image_url}
-                                      alt={product.name}
-                                      className="h-full w-full object-contain"
-                                    />
-                                  ) : (
-                                    <Package className="size-10 text-app-border" />
-                                  )}
-                                  <span
-                                    className={`absolute left-2.5 top-2.5 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                                      product.active
-                                        ? "border-success/25 bg-card/95 text-success"
-                                        : "border-app-border bg-card/95 text-app-muted"
-                                    }`}
-                                  >
-                                    {product.active ? "Activo" : "Desactivado"}
-                                  </span>
-                                </div>
-                                <div className="flex flex-1 flex-col gap-1 border-t border-app-border/60 p-3">
-                                  <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-primary">
-                                    Cód.: {product.code}
-                                  </p>
-                                  <h3
-                                    title={product.name}
-                                    className="line-clamp-2 min-h-8 text-sm font-semibold leading-4 text-app-text"
-                                  >
-                                    {product.name}
-                                  </h3>
-                                  <p className="truncate text-xs text-app-muted">
-                                    {brands.find((brand) => brand.id === product.brand_id)
-                                      ?.name ?? "Sem marca"}{" "}
-                                    ·{" "}
-                                    {categories.find(
-                                      (category) => category.id === product.category_id,
-                                    )?.name ?? "Sem categoria"}
-                                  </p>
-                                  <p className="mt-1 text-sm font-bold tabular-nums text-success">
-                                    {Number(product.price ?? 0).toLocaleString("pt-MZ", {
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 2,
-                                    })}{" "}
-                                    MT
-                                  </p>
-                                  <div className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-app-border pt-2.5">
-                                    <button
-                                      aria-label={`Editar ${product.name}`}
-                                      onClick={() => startProductEdit(product)}
-                                      className="app-secondary-button min-h-8 flex-1 gap-1 px-2 text-xs"
-                                    >
-                                      <Pencil className="size-3.5 text-app-blue" />
-                                      <span>Editar</span>
-                                    </button>
-                                    <button
-                                      aria-label={`Eliminar ${product.name}`}
-                                      onClick={() => void deleteProduct(product)}
-                                      className="app-secondary-button min-h-8 flex-1 gap-1 px-2 text-xs text-destructive"
-                                    >
-                                      <Trash2 className="size-3.5 text-destructive" />
-                                      <span>Eliminar</span>
-                                    </button>
-                                    <button
-                                      aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
-                                      onClick={() => void toggleProduct(product)}
-                                      className="app-secondary-button min-h-8 w-full gap-1 px-2 text-xs"
-                                    >
-                                      <span>{product.active ? "Desactivar" : "Activar"}</span>
-                                    </button>
+                        ) : (
+                          <>
+                            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+                              {filteredAdminProducts.map((product) => (
+                                <article
+                                  key={product.id}
+                                  className="app-card flex flex-col overflow-hidden transition hover:border-app-accent/55 hover:shadow-md"
+                                >
+                                  <div className="relative flex h-40 items-center justify-center overflow-hidden bg-slate-50 p-3 dark:bg-slate-800/60">
+                                    {product.image_url ? (
+                                      <img
+                                        loading="lazy"
+                                        width={400}
+                                        height={400}
+                                        src={product.image_url}
+                                        alt={product.name}
+                                        className="h-full w-full object-contain"
+                                      />
+                                    ) : (
+                                      <Package className="size-10 text-slate-300" />
+                                    )}
+                                    <div className="absolute left-2.5 top-2.5">
+                                      <StatusBadge
+                                        label={product.active ? "Activo" : "Inactivo"}
+                                        tone={product.active ? "emerald" : "slate"}
+                                      />
+                                    </div>
                                   </div>
-                                </div>
-                              </article>
-                            ))}
+                                  <div className="flex flex-1 flex-col gap-1 border-t border-app-border p-3.5">
+                                    <p className="truncate text-[11px] font-semibold text-app-muted tabular-nums">
+                                      {product.code}
+                                    </p>
+                                    <h3
+                                      title={product.name}
+                                      className="line-clamp-2 min-h-[2.25rem] text-sm font-semibold leading-[1.125rem] text-app-text"
+                                    >
+                                      {product.name}
+                                    </h3>
+                                    <p className="truncate text-xs text-app-muted">
+                                      {brands.find((brand) => brand.id === product.brand_id)
+                                        ?.name ?? "Sem marca"}{" "}
+                                      ·{" "}
+                                      {categories.find(
+                                        (category) => category.id === product.category_id,
+                                      )?.name ?? "Sem categoria"}
+                                    </p>
+                                    <p className="mt-1.5 text-sm font-bold tabular-nums text-app-text">
+                                      {formatCurrencyMT(product.price ?? 0)}
+                                    </p>
+                                    <div className="mt-auto flex items-center justify-between gap-2 border-t border-app-border pt-2.5">
+                                      <label className="inline-flex items-center gap-2 text-xs text-app-muted">
+                                        <Switch
+                                          checked={product.active}
+                                          aria-label={`${product.active ? "Desactivar" : "Activar"} ${product.name}`}
+                                          onCheckedChange={() => void toggleProduct(product)}
+                                        />
+                                        <span>{product.active ? "Activo" : "Inactivo"}</span>
+                                      </label>
+                                      <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                          <button
+                                            type="button"
+                                            aria-label={`Acções para ${product.name}`}
+                                            className="app-icon-button !size-8"
+                                          >
+                                            <MoreHorizontal className="size-4" />
+                                          </button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end" className="w-44">
+                                          <DropdownMenuItem onClick={() => startProductEdit(product)}>
+                                            <Pencil className="mr-2 size-3.5 text-app-blue" />
+                                            Editar
+                                          </DropdownMenuItem>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem
+                                            onClick={() => void deleteProduct(product)}
+                                            className="text-destructive focus:text-destructive"
+                                          >
+                                            <Trash2 className="mr-2 size-3.5" />
+                                            Eliminar
+                                          </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                      </DropdownMenu>
+                                    </div>
+                                  </div>
+                                </article>
+                              ))}
                           </div>
                           {!filteredAdminProducts.length && (
                             <Empty text="Nenhum produto encontrado." />
@@ -6483,7 +6610,8 @@ function Workspace() {
                                           {area}
                                         </h3>
                                         <p className="mt-1 text-xs text-app-muted tabular-nums">
-                                          {zonesInArea.length} subzonas · {clientsInArea} clientes
+                                          {pluralizePt(zonesInArea.length, "subzona", "subzonas")} ·{" "}
+                                          {pluralizePt(clientsInArea, "cliente", "clientes")}
                                         </p>
                                       </div>
                                     </div>
@@ -6518,15 +6646,18 @@ function Workspace() {
                                   {activeZoneArea}
                                 </h2>
                                 <p className="text-sm text-app-muted tabular-nums">
-                                  {areaZones.length} subzonas ·{" "}
-                                  {areaZones.reduce(
-                                    (sum, zone) =>
-                                      sum +
-                                      companies.filter((company) => company.zone_id === zone.id)
-                                        .length,
-                                    0,
-                                  )}{" "}
-                                  clientes
+                                  {pluralizePt(areaZones.length, "subzona", "subzonas")} ·{" "}
+                                  {pluralizePt(
+                                    areaZones.reduce(
+                                      (sum, zone) =>
+                                        sum +
+                                        companies.filter((company) => company.zone_id === zone.id)
+                                          .length,
+                                      0,
+                                    ),
+                                    "cliente",
+                                    "clientes",
+                                  )}
                                 </p>
                               </div>
                               <button
@@ -6568,60 +6699,68 @@ function Workspace() {
                                         <span className="block truncate text-sm font-semibold text-app-text">
                                           {zone.name}
                                         </span>
-                                        <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-app-muted tabular-nums">
-                                          <span>{zoneCompanies.length} clientes</span>
-                                          <span>·</span>
-                                          <span
-                                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${zone.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
-                                          >
-                                            {zone.active ? "Activa" : "Inactiva"}
+                                          <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-app-muted tabular-nums">
+                                            <span>
+                                              {pluralizePt(zoneCompanies.length, "cliente", "clientes")}
+                                            </span>
+                                            <span>·</span>
+                                            <StatusBadge
+                                              label={zone.active ? "Activa" : "Inactiva"}
+                                              tone={zone.active ? "emerald" : "slate"}
+                                            />
                                           </span>
                                         </span>
-                                      </span>
-                                    </button>
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setActiveSubzoneId(zone.id);
-                                          setSubzoneClientSearch("");
-                                        }}
-                                        className="app-secondary-button min-h-8 gap-1.5 px-2.5 text-xs text-success"
-                                      >
-                                        <Eye className="size-3.5" />
-                                        <span>Ver clientes</span>
                                       </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setEditingZone(zone);
-                                          setNewZoneArea(zone.area);
-                                          setNewZoneName(zone.name);
-                                          setCreatingMainZone(false);
-                                          setShowZoneForm(true);
-                                        }}
-                                        className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-app-blue"
-                                      >
-                                        <Pencil className="size-3.5" />
-                                        <span>Editar</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => void deleteZone(zone)}
-                                        className="app-secondary-button min-h-8 gap-1 px-2.5 text-xs text-destructive"
-                                      >
-                                        <Trash2 className="size-3.5" />
-                                        <span>Eliminar</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => void toggleZone(zone)}
-                                        className="app-secondary-button min-h-8 px-2.5 text-xs"
-                                      >
-                                        {zone.active ? "Desactivar" : "Activar"}
-                                      </button>
-                                    </div>
-                                  </article>
+                                      <div className="flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setActiveSubzoneId(zone.id);
+                                            setSubzoneClientSearch("");
+                                          }}
+                                          className="app-secondary-button min-h-8 gap-1.5 px-3 py-1 text-xs text-success"
+                                        >
+                                          <Eye className="size-3.5" />
+                                          <span>Ver clientes</span>
+                                        </button>
+                                        <DropdownMenu>
+                                          <DropdownMenuTrigger asChild>
+                                            <button
+                                              type="button"
+                                              aria-label={`Acções para ${zone.name}`}
+                                              className="app-icon-button !size-8"
+                                            >
+                                              <MoreHorizontal className="size-4" />
+                                            </button>
+                                          </DropdownMenuTrigger>
+                                          <DropdownMenuContent align="end" className="w-44">
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                setEditingZone(zone);
+                                                setNewZoneArea(zone.area);
+                                                setNewZoneName(zone.name);
+                                                setCreatingMainZone(false);
+                                                setShowZoneForm(true);
+                                              }}
+                                            >
+                                              <Pencil className="mr-2 size-3.5 text-app-blue" />
+                                              Editar
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem onClick={() => void toggleZone(zone)}>
+                                              {zone.active ? "Desactivar" : "Activar"}
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                              onClick={() => void deleteZone(zone)}
+                                              className="text-destructive focus:text-destructive"
+                                            >
+                                              <Trash2 className="mr-2 size-3.5" />
+                                              Eliminar
+                                            </DropdownMenuItem>
+                                          </DropdownMenuContent>
+                                        </DropdownMenu>
+                                      </div>
+                                    </article>
                                 );
                               })}
                             </div>
@@ -6775,11 +6914,11 @@ function Workspace() {
                                         </p>
                                       </div>
                                     </div>
-                                    <span
-                                      className={`inline-flex shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
-                                    >
-                                      {company.active ? "Ativo" : "Inativo"}
-                                    </span>
+                                    <StatusBadge
+                                      label={company.active ? "Activo" : "Inactivo"}
+                                      tone={company.active ? "emerald" : "slate"}
+                                      className="shrink-0"
+                                    />
                                   </article>
                                 ))}
                               </div>
@@ -7098,11 +7237,10 @@ function Workspace() {
                                   {company.reference || "—"}
                                 </td>
                                 <td className="px-4 py-3">
-                                  <span
-                                    className={`inline-flex rounded-[0.5rem] px-2.5 py-1 text-xs font-semibold ${company.active ? "bg-app-accent/15 text-success" : "bg-muted text-app-muted"}`}
-                                  >
-                                    {company.active ? "Ativo" : "Inativo"}
-                                  </span>
+                                  <StatusBadge
+                                    label={company.active ? "Activo" : "Inactivo"}
+                                    tone={company.active ? "emerald" : "slate"}
+                                  />
                                 </td>
                                 <td className="px-4 py-2.5">
                                   <div className="flex items-center justify-end gap-2">
@@ -7250,11 +7388,10 @@ function Workspace() {
                                       )}
                                 </td>
                                 <td className="px-4 py-3">
-                                  <span
-                                    className={`text-xs font-semibold ${u.active ? "text-success" : "text-app-muted"}`}
-                                  >
-                                    {t(u.active ? "Activo" : "Desactivado")}
-                                  </span>
+                                  <StatusBadge
+                                    label={t(u.active ? "Activo" : "Desactivado")}
+                                    tone={u.active ? "emerald" : "slate"}
+                                  />
                                 </td>
                                 <td className="px-4 py-3">
                                   {!u.isAdmin ? (
@@ -7525,11 +7662,7 @@ function Workspace() {
                     });
                   const getOrderDisplayId = (order: Order) =>
                     chronologicalIds.get(order.id) ?? `#${order.id.slice(0, 4).toUpperCase()}`;
-                  const formatMzn = (value: number) =>
-                    `${value.toLocaleString("pt-MZ", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })} MT`;
+                  const formatMzn = (value: number) => formatCurrencyMT(value);
 
                   if (activeReportVisit) {
                     const reportCompany = companies.find(
@@ -8411,20 +8544,23 @@ function Workspace() {
                                         </p>
                                       </td>
                                       <td className="px-4 py-3.5">
-                                        <p
-                                          className={`text-xs font-semibold ${
+                                        <StatusBadge
+                                          label={`${String(stageDef.step).padStart(2, "0")}. ${stageDef.label}`}
+                                          tone={
                                             order.status === "completed"
-                                              ? "text-success"
+                                              ? "emerald"
                                               : order.status === "cancelled"
-                                                ? "text-destructive"
-                                                : stage === "faturado" && !meta.sentToWarehouseAt
-                                                  ? "text-warning-foreground"
-                                                  : "text-app-text"
-                                          }`}
-                                        >
-                                          {String(stageDef.step).padStart(2, "0")}. {stageDef.label}
-                                        </p>
-                                        <p className="text-xs text-app-muted">
+                                                ? "rose"
+                                                : stage === "saiu_entrega"
+                                                  ? "sky"
+                                                  : stage === "faturado" && !meta.sentToWarehouseAt
+                                                    ? "amber"
+                                                    : stageDef.step >= 5
+                                                      ? "sky"
+                                                      : "amber"
+                                          }
+                                        />
+                                        <p className="mt-1 text-xs text-app-muted">
                                           {stage === "faturado" && !meta.sentToWarehouseAt
                                             ? "Aguarda envio ao armazém"
                                             : reportStatusText(order.status)}
@@ -8483,15 +8619,10 @@ function Workspace() {
                                       ) : null}
                                     </td>
                                     <td className="px-4 py-3.5">
-                                      <span
-                                        className={`inline-flex rounded-[0.5rem] px-2.5 py-1 text-xs font-semibold ${
-                                          parsed.outcome === "reagendar"
-                                            ? "bg-warning/15 text-warning-foreground"
-                                            : "bg-muted text-app-muted"
-                                        }`}
-                                      >
-                                        {outcomeLabel}
-                                      </span>
+                                      <StatusBadge
+                                        label={outcomeLabel}
+                                        tone={parsed.outcome === "reagendar" ? "amber" : "slate"}
+                                      />
                                     </td>
                                     {canViewFinancials && (
                                       <td className="px-4 py-3.5 text-right font-medium text-app-muted tabular-nums">
@@ -8516,9 +8647,17 @@ function Workspace() {
                                 <tr>
                                   <td
                                     colSpan={canViewFinancials ? 5 : 4}
-                                    className="px-5 py-12 text-center text-sm text-app-muted"
+                                    className="px-5 py-14 text-center"
                                   >
-                                    <p>{t("Ainda não existem encomendas neste histórico.")}</p>
+                                    <span className="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-slate-100 text-slate-400 dark:bg-white/5">
+                                      <Inbox className="size-6" />
+                                    </span>
+                                    <p className="text-sm font-semibold text-app-text">
+                                      {t("Ainda não existem encomendas neste histórico.")}
+                                    </p>
+                                    <p className="mt-1 text-xs text-app-muted">
+                                      Altere a data selecionada ou limpe os filtros para consultar todos os registos.
+                                    </p>
                                     <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                                       <button
                                         type="button"
@@ -8531,9 +8670,9 @@ function Workspace() {
                                             }),
                                           });
                                         }}
-                                        className="app-secondary-button min-h-9 px-3.5 text-xs"
+                                        className="app-button min-h-9 px-4 text-xs"
                                       >
-                                        Mostrar anteriores
+                                        Ver todas as datas
                                       </button>
                                       <button
                                         type="button"
@@ -8549,7 +8688,7 @@ function Workspace() {
                                             }),
                                           });
                                         }}
-                                        className="app-button min-h-9 px-3.5 text-xs"
+                                        className="app-secondary-button min-h-9 px-4 text-xs"
                                       >
                                         Limpar filtros
                                       </button>
@@ -8560,16 +8699,19 @@ function Workspace() {
                             </tbody>
                           </table>
                         </div>
-                        <div className="flex items-center justify-between border-t border-app-border px-5 py-3 text-xs text-app-muted tabular-nums">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-app-border px-5 py-3 text-xs text-app-muted tabular-nums">
                           <span>
                             {unifiedReportEntries.length > 0
                               ? `A mostrar ${reportStartIndex + 1}–${Math.min(
                                   reportStartIndex + reportPageSize,
                                   unifiedReportEntries.length,
-                                )} de ${unifiedReportEntries.length} ${unifiedReportEntries.length === 1 ? "registo" : "registos"}`
+                                )} de ${pluralizePt(unifiedReportEntries.length, "registo", "registos")}`
                               : "A mostrar 0 registos"}
                           </span>
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium text-app-muted">
+                              Página {currentReportPage} de {Math.max(1, totalReportPages)}
+                            </span>
                             <button
                               type="button"
                               aria-label="Página anterior"

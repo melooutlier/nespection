@@ -17,6 +17,7 @@ export interface SubmitOrderInput {
   newCompanyName?: string | undefined;
   routeVisitId?: string | null | undefined;
   notes?: string | null | undefined;
+  idempotencyKey?: string | undefined;
   items: SubmitOrderItemInput[];
 }
 
@@ -43,6 +44,26 @@ export async function submitOrderOnServer(
   }
 
   const isAdmin = caller.isAdmin;
+  const idempotencyKey = input.idempotencyKey?.trim() || "";
+  const idempotencyTag = idempotencyKey ? `[idem:${idempotencyKey}]` : "";
+
+  if (idempotencyTag) {
+    const { data: existingIdempotentOrder } = await supabaseAdmin
+      .from("orders")
+      .select("id, company_id, status")
+      .eq("created_by", userId)
+      .ilike("notes", `%${idempotencyTag}%`)
+      .maybeSingle();
+
+    if (existingIdempotentOrder && existingIdempotentOrder.status !== "draft") {
+      return {
+        mode: "server",
+        orderId: existingIdempotentOrder.id,
+        companyId: existingIdempotentOrder.company_id,
+        provisionalCompany: null,
+      };
+    }
+  }
 
   let orderCompanyId = input.companyId?.trim() || "";
   let provisionalCompany: Tables<"companies"> | null = null;
@@ -132,7 +153,32 @@ export async function submitOrderOnServer(
       }
     }
 
-    const noteText = visitId ? (input.notes?.trim() || null) : null;
+    const baseNoteText = visitId ? (input.notes?.trim() || "") : "";
+    const noteText = [baseNoteText, idempotencyTag].filter(Boolean).join("\n") || null;
+
+    // Verify shared product stock availability before inserting the order.
+    const productIds = Array.from(new Set(input.items.map((item) => item.productId)));
+    if (productIds.length > 0) {
+      const { data: stockRows, error: stockErr } = await supabaseAdmin
+        .from("product_stock")
+        .select("product_id, quantity")
+        .in("product_id", productIds);
+
+      if (!stockErr && stockRows && stockRows.length > 0) {
+        const stockByProduct = new Map(stockRows.map((row) => [row.product_id, row.quantity]));
+        for (const item of input.items) {
+          const available = stockByProduct.get(item.productId);
+          if (typeof available === "number" && item.quantity > available) {
+            throw new Error(
+              available <= 0
+                ? `Stock esgotado para "${item.productName}". Actualize o carrinho antes de submeter.`
+                : `Stock insuficiente para "${item.productName}" (disponível: ${available}).`,
+            );
+          }
+        }
+      }
+    }
+
     const { data: order, error: orderError } = await supabaseAdmin
       .from("orders")
       .insert({
@@ -162,12 +208,17 @@ export async function submitOrderOnServer(
     const { error: itemsError } = await supabaseAdmin.from("order_items").insert(rows);
     if (itemsError) throw itemsError;
 
-    const { error: finalizeStatusError } = await supabaseAdmin
+    const { data: finalizedOrder, error: finalizeStatusError } = await supabaseAdmin
       .from("orders")
-      .update({ status: "submitted" })
-      .eq("id", order.id);
+      .update({ status: "submitted", updated_at: new Date().toISOString() })
+      .eq("id", order.id)
+      .eq("status", "draft")
+      .select("id")
+      .maybeSingle();
 
-    if (finalizeStatusError) throw finalizeStatusError;
+    if (finalizeStatusError || !finalizedOrder) {
+      throw finalizeStatusError ?? new Error("Conflito ao finalizar a encomenda. Tente novamente.");
+    }
 
     // Auto-complete the linked visit and stop without requiring a separate "Mark as seen" step.
     if (visitId && visitRow) {
@@ -178,7 +229,7 @@ export async function submitOrderOnServer(
           status: "completed",
           started_at: visitRow.started_at ?? now,
           completed_at: now,
-          notes: encodeVisitNoteWithOutcome("com_encomenda", noteText ?? visitRow.notes),
+          notes: encodeVisitNoteWithOutcome("com_encomenda", baseNoteText || visitRow.notes),
           updated_at: now,
         })
         .eq("id", visitId);
@@ -225,9 +276,6 @@ export async function completeOrderOnServer(
   }
 
   const caller = await resolveUserOperationalRoleOnServer(userId);
-  if (caller.isAdmin) {
-    throw new Error("Apenas a equipa autorizada pode concluir a entrega pela etapa 09.");
-  }
   if (!hasPermission(caller.operationalRole, "orders.confirm_delivery")) {
     throw new Error("Apenas o Administrador ou o Armazenista podem confirmar a entrega.");
   }
@@ -242,21 +290,40 @@ export async function completeOrderOnServer(
   if (!order) {
     throw new Error("Encomenda não encontrada.");
   }
+  // Idempotent: repeated confirmation taps on an already completed order return safely.
+  if (order.status === "completed") {
+    return { mode: "server", orderId };
+  }
   if (order.status !== "submitted") {
     throw new Error("Apenas encomendas em andamento podem ser marcadas como concluídas.");
   }
   const currentStage = resolveOrderStage(order.status, order.notes);
-  if (currentStage !== "saiu_entrega") {
+  if (currentStage !== "saiu_entrega" && !caller.isAdmin) {
     throw new Error(
       "A encomenda precisa de passar pela expedição (etapa 08) antes de ser concluída.",
     );
   }
 
-  const { error: updateError } = await supabaseAdmin
+  const { data: updated, error: updateError } = await supabaseAdmin
     .from("orders")
     .update({ status: "completed", updated_at: new Date().toISOString() })
-    .eq("id", orderId);
+    .eq("id", orderId)
+    .eq("status", "submitted")
+    .select("id")
+    .maybeSingle();
 
   if (updateError) throw updateError;
+  if (!updated) {
+    // Re-check for race winner before throwing.
+    const { data: rechecked } = await supabaseAdmin
+      .from("orders")
+      .select("status")
+      .eq("id", orderId)
+      .maybeSingle();
+    if (rechecked?.status === "completed") {
+      return { mode: "server", orderId };
+    }
+    throw new Error("A encomenda foi actualizada por outro utilizador. Actualize a página.");
+  }
   return { mode: "server", orderId };
 }

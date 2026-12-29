@@ -402,11 +402,17 @@ export async function advanceOrderStageOnServer(
       updated_at: nowIso,
     })
     .eq("id", order.id)
+    .eq("updated_at", order.updated_at)
     .select("*")
-    .single();
+    .maybeSingle();
 
-  if (updateError || !updated) {
-    throw new Error(updateError?.message ?? "Não foi possível actualizar o estado da encomenda.");
+  if (updateError) {
+    throw new Error(updateError.message || "Não foi possível actualizar o estado da encomenda.");
+  }
+  if (!updated) {
+    throw new Error(
+      "Esta encomenda foi actualizada por outro utilizador há instantes. Actualize o ecrã e tente novamente.",
+    );
   }
 
   return { mode: "server", order: updated, invoiceNumber };
@@ -578,12 +584,17 @@ export async function confirmOrderDeliveryOnServer(
   }
 
   const currentStage = resolveOrderStage(order.status, order.notes);
+  const nowIso = new Date().toISOString();
+  const { meta, visibleNote } = parseOrderMetaNote(order.notes);
+
+  // Idempotent guard: double-clicks or network retries on an already delivered order return safely.
+  if (order.status === "completed" && meta.deliveryConfirmation) {
+    return { mode: "server", order };
+  }
   if (currentStage !== "saiu_entrega" && !caller.isAdmin) {
     throw new Error("Apenas encomendas que saíram para entrega podem ser confirmadas.");
   }
 
-  const nowIso = new Date().toISOString();
-  const { meta, visibleNote } = parseOrderMetaNote(order.notes);
   const cleanNotes = input.notes?.trim() ?? "";
   const nextExceptions = [...(meta.exceptions ?? [])];
   if (input.condition !== "completa") {
@@ -634,10 +645,18 @@ export async function confirmOrderDeliveryOnServer(
     .from("orders")
     .update({ notes: encodedNotes, status: "completed", updated_at: nowIso })
     .eq("id", order.id)
+    .eq("updated_at", order.updated_at)
     .select("*")
-    .single();
-  if (error || !updated) {
-    throw new Error(error?.message ?? "Não foi possível confirmar a entrega.");
+    .maybeSingle();
+  if (error) {
+    throw new Error(error.message || "Não foi possível confirmar a entrega.");
+  }
+  if (!updated) {
+    const fresh = await fetchOrderOrThrow(order.id);
+    if (fresh.status === "completed") {
+      return { mode: "server", order: fresh };
+    }
+    throw new Error("A encomenda foi actualizada por outro utilizador. Actualize e tente novamente.");
   }
   return { mode: "server", order: updated };
 }

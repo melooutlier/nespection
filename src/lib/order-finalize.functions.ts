@@ -7,6 +7,7 @@ const submitOrderSchema = z.object({
   newCompanyName: z.string().trim().min(1).max(140).optional(),
   routeVisitId: z.string().min(1).max(100).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
   items: z
     .array(
       z.object({
@@ -31,7 +32,12 @@ export const submitOrderFn = createServerFn({ method: "POST" })
 export const completeOrderFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
-    z.object({ orderId: z.string().min(1).max(100) }).parse(input),
+    z
+      .object({
+        orderId: z.string().min(1).max(100),
+        idempotencyKey: z.string().trim().min(8).max(120).optional(),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { completeOrderOnServer } = await import("./order-finalize.server");

@@ -91,6 +91,14 @@ export async function manageZoneOnServer(
     return { mode: "server", zone: data };
   }
 
+  const { error: unlinkError } = await supabaseAdmin
+    .from("companies")
+    .update({ zone_id: null })
+    .eq("zone_id", input.id);
+  if (unlinkError) {
+    throw new Error(unlinkError.message || "Não foi possível desvincular os clientes desta subzona.");
+  }
+
   const { error } = await supabaseAdmin.from("zones").delete().eq("id", input.id);
   if (error) throw mapZoneError(error);
   return { mode: "server", zone: null };

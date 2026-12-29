@@ -21,6 +21,13 @@ import {
   type OperationalRole,
   type OrderStageId,
 } from "@/lib/operations-platform";
+import {
+  formatCurrencyMT,
+  formatDayHeaderPt,
+  formatMonthYearPt,
+  formatWeekRangePt,
+} from "@/lib/formatters";
+import { StatusBadge } from "@/components/ui/status-badge";
 
 type Order = Tables<"orders">;
 type Company = Tables<"companies">;
@@ -95,16 +102,20 @@ function stageTone(stage: OrderStageId): CalendarEventItem["tone"] {
 function toneClass(tone: CalendarEventItem["tone"]): string {
   switch (tone) {
     case "emerald":
-      return "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100/80";
+      return "border-emerald-300/80 bg-emerald-50 text-emerald-900 hover:bg-emerald-100";
     case "amber":
-      return "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100/80";
+      return "border-amber-300/80 bg-amber-50 text-amber-950 hover:bg-amber-100";
     case "sky":
-      return "border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100/80";
+      return "border-sky-300/80 bg-sky-50 text-sky-950 hover:bg-sky-100";
     case "red":
-      return "border-red-200 bg-red-50 text-red-800 hover:bg-red-100/80";
+      return "border-rose-300/80 bg-rose-50 text-rose-900 hover:bg-rose-100";
     case "slate":
-      return "border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200/70";
+      return "border-slate-300/80 bg-slate-100 text-slate-800 hover:bg-slate-200/80";
   }
+}
+
+function toneToBadge(tone: CalendarEventItem["tone"]): "emerald" | "amber" | "sky" | "rose" | "slate" {
+  return tone === "red" ? "rose" : tone;
 }
 
 export function OperationsCalendar({
@@ -187,12 +198,7 @@ export function OperationsCalendar({
         minute: "2-digit",
       });
       const total = getOrderTotal(order.id);
-      const totalText = canViewFinancials
-        ? `${total.toLocaleString("pt-MZ", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })} MT`
-        : null;
+      const totalText = canViewFinancials ? formatCurrencyMT(total) : null;
 
       items.push({
         id: `ord-${order.id}`,
@@ -369,19 +375,12 @@ export function OperationsCalendar({
 
   const periodTitle = useMemo(() => {
     if (mode === "month") {
-      return cursorDate.toLocaleDateString("pt-MZ", { month: "long", year: "numeric" });
+      return formatMonthYearPt(cursorDate);
     }
     if (mode === "week") {
-      const start = weekDays[0]!;
-      const end = weekDays[6]!;
-      return `${start.toLocaleDateString("pt-MZ", { day: "2-digit", month: "short" })} — ${end.toLocaleDateString("pt-MZ", { day: "2-digit", month: "short", year: "numeric" })}`;
+      return formatWeekRangePt(weekDays[0]!, weekDays[6]!);
     }
-    return cursorDate.toLocaleDateString("pt-MZ", {
-      weekday: "long",
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    });
+    return formatDayHeaderPt(cursorDate);
   }, [mode, cursorDate, weekDays]);
 
   const currentDayKey = toIsoDateKey(cursorDate);
@@ -460,7 +459,7 @@ export function OperationsCalendar({
             <ChevronRight className="size-4" />
           </button>
         </div>
-        <p className="min-w-[180px] flex-1 text-sm font-bold capitalize text-app-text">
+        <p className="min-w-[190px] flex-1 text-sm font-bold text-app-text">
           {periodTitle}
         </p>
 
@@ -551,13 +550,13 @@ export function OperationsCalendar({
                         key={ev.id}
                         type="button"
                         onClick={() => handleEventClick(ev)}
-                        className={`flex w-full items-center gap-1 truncate rounded border px-1.5 py-0.5 text-left text-[10px] font-medium transition ${toneClass(ev.tone)}`}
+                        className={`flex w-full items-center gap-1.5 truncate rounded-md border px-1.5 py-1 text-left text-[11px] font-semibold transition ${toneClass(ev.tone)}`}
                         title={`${ev.title} — ${ev.subtitle}`}
                       >
                         {ev.kind === "order" ? (
-                          <Package className="size-3 shrink-0" />
+                          <Package className="size-3 shrink-0 opacity-80" />
                         ) : (
-                          <MapPin className="size-3 shrink-0" />
+                          <MapPin className="size-3 shrink-0 opacity-80" />
                         )}
                         <span className="truncate">{ev.title}</span>
                       </button>
@@ -603,10 +602,10 @@ export function OperationsCalendar({
                       key={ev.id}
                       type="button"
                       onClick={() => handleEventClick(ev)}
-                      className={`w-full rounded-md border p-2 text-left text-[11px] transition ${toneClass(ev.tone)}`}
+                      className={`w-full rounded-lg border p-2.5 text-left text-xs transition ${toneClass(ev.tone)}`}
                     >
                       <p className="font-semibold leading-snug">{ev.title}</p>
-                      <p className="mt-0.5 line-clamp-2 opacity-85">{ev.subtitle}</p>
+                      <p className="mt-1 line-clamp-2 text-[11px] opacity-90">{ev.subtitle}</p>
                     </button>
                   ))}
                   {!dayEvents.length && (
@@ -644,11 +643,9 @@ export function OperationsCalendar({
                     <p className="mt-0.5 text-xs text-app-muted">{ev.subtitle}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 text-xs tabular-nums">
-                  <span className="text-app-muted">{ev.timeLabel}</span>
-                  <span className={`rounded-md border px-2.5 py-1 font-semibold ${toneClass(ev.tone)}`}>
-                    {ev.badge}
-                  </span>
+                <div className="flex items-center gap-2.5 text-xs tabular-nums">
+                  <span className="font-medium text-app-muted">{ev.timeLabel}</span>
+                  <StatusBadge label={ev.badge} tone={toneToBadge(ev.tone)} />
                 </div>
               </button>
             ))
