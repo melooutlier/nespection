@@ -36,38 +36,6 @@ export type Database = {
         }
         Relationships: []
       }
-      product_stock: {
-        Row: {
-          product_id: string
-          quantity: number
-          low_threshold: number
-          updated_at: string
-          updated_by: string | null
-        }
-        Insert: {
-          product_id: string
-          quantity?: number
-          low_threshold?: number
-          updated_at?: string
-          updated_by?: string | null
-        }
-        Update: {
-          product_id?: string
-          quantity?: number
-          low_threshold?: number
-          updated_at?: string
-          updated_by?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "product_stock_product_id_fkey"
-            columns: ["product_id"]
-            isOneToOne: true
-            referencedRelation: "products"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       companies: {
         Row: {
           active: boolean
