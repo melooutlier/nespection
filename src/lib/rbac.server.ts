@@ -27,7 +27,28 @@ import {
   type OrderStageId,
 } from "./operations-platform";
 
-export type ServerActionMode<T> = { mode: "client" } | ({ mode: "server" } & T);
+export type ServerActionMode<T> =
+  | { mode: "client"; reason?: "missing_credentials" | "missing_table" }
+  | ({ mode: "server" } & T);
+
+export function isMissingProductStockTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const message = typeof record.message === "string" ? record.message : "";
+  const details = typeof record.details === "string" ? record.details : "";
+  const hint = typeof record.hint === "string" ? record.hint : "";
+  const text = `${message} ${details} ${hint}`.toLowerCase();
+  if (code === "PGRST205" || code === "42P01") {
+    return text.includes("product_stock") || text.trim() === "";
+  }
+  return (
+    text.includes("product_stock") &&
+    (text.includes("schema cache") ||
+      text.includes("does not exist") ||
+      text.includes("could not find the table"))
+  );
+}
 
 function hasServerCredentials(): boolean {
   return Boolean(process.env["SUPABASE_URL"] && process.env["SUPABASE_SERVICE_ROLE_KEY"]);
@@ -189,17 +210,34 @@ export async function setUserOperationalRoleOnServer(
 export async function listProductStockOnServer(
   userId: string,
 ): Promise<ServerActionMode<{ stock: Tables<"product_stock">[] }>> {
-  if (!hasServerCredentials()) return { mode: "client" };
+  if (!hasServerCredentials()) return { mode: "client", reason: "missing_credentials" };
   await resolveUserOperationalRoleOnServer(userId);
   const productResult = await supabaseAdmin.from("products").select("id");
-  const stockResult = await supabaseAdmin.from("product_stock").select("*").order("updated_at", { ascending: false });
+  const stockResult = await supabaseAdmin
+    .from("product_stock")
+    .select("*")
+    .order("updated_at", { ascending: false });
+  if (stockResult.error && isMissingProductStockTableError(stockResult.error)) {
+    return { mode: "client", reason: "missing_table" };
+  }
   if (productResult.error || stockResult.error) {
-    throw new Error(productResult.error?.message || stockResult.error?.message || "Não foi possível carregar o stock partilhado.");
+    throw new Error(
+      productResult.error?.message ||
+        stockResult.error?.message ||
+        "Não foi possível carregar o stock partilhado.",
+    );
   }
   const stockByProduct = new Map((stockResult.data ?? []).map((row) => [row.product_id, row]));
-  const stock = (productResult.data ?? []).map((product) => stockByProduct.get(product.id) ?? {
-    product_id: product.id, quantity: 0, low_threshold: 10, updated_at: "", updated_by: null,
-  });
+  const stock = (productResult.data ?? []).map(
+    (product) =>
+      stockByProduct.get(product.id) ?? {
+        product_id: product.id,
+        quantity: 0,
+        low_threshold: 10,
+        updated_at: "",
+        updated_by: null,
+      },
+  );
   return { mode: "server", stock };
 }
 
@@ -207,7 +245,7 @@ export async function saveProductStockOnServer(
   userId: string,
   records: Array<{ productId: string; quantity: number; lowThreshold: number }>,
 ): Promise<ServerActionMode<{ stock: Tables<"product_stock">[] }>> {
-  if (!hasServerCredentials()) return { mode: "client" };
+  if (!hasServerCredentials()) return { mode: "client", reason: "missing_credentials" };
   const caller = await resolveUserOperationalRoleOnServer(userId);
   if (!caller.isAdmin && caller.operationalRole !== "armazem_responsavel") {
     throw new Error("Apenas o Administrador ou o responsável do Armazém pode actualizar o stock.");
@@ -224,7 +262,12 @@ export async function saveProductStockOnServer(
     .from("product_stock")
     .upsert(rows, { onConflict: "product_id" })
     .select("*");
-  if (error) throw new Error(error.message || "Não foi possível guardar o stock.");
+  if (error) {
+    if (isMissingProductStockTableError(error)) {
+      return { mode: "client", reason: "missing_table" };
+    }
+    throw new Error(error.message || "Não foi possível guardar o stock.");
+  }
   return { mode: "server", stock: data ?? [] };
 }
 

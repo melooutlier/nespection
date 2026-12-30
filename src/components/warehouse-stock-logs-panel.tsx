@@ -40,13 +40,14 @@ interface WarehouseStockLogsPanelProps {
   companies: Company[];
   products: Product[];
   stockMap: Record<string, StockRecord>;
+  stockStorageMode?: "database" | "local";
   auditLogs: AuditLogEntry[];
   busy: boolean;
   getOrderDisplayId: (order: Order) => string;
   onAdvanceOrderStage: (order: Order, nextStage: OrderStageId, note: string) => Promise<void>;
   onSendToWarehouse: (order: Order) => Promise<void>;
   onOpenOrder: (orderId: string) => void;
-  onSaveStock: (productId: string, quantity: number, lowThreshold: number) => void;
+  onSaveStock: (productId: string, quantity: number, lowThreshold: number) => Promise<void> | void;
   onRefresh?: () => void;
   onBackHome: () => void;
 }
@@ -60,6 +61,7 @@ export function WarehouseStockLogsPanel({
   companies,
   products,
   stockMap,
+  stockStorageMode = "database",
   auditLogs,
   busy,
   getOrderDisplayId,
@@ -74,6 +76,7 @@ export function WarehouseStockLogsPanel({
   const [stockSearch, setStockSearch] = useState("");
   const [logSearch, setLogSearch] = useState("");
   const [logRoleFilter, setLogRoleFilter] = useState("all");
+  const [savingProductId, setSavingProductId] = useState<string | null>(null);
   const [draftStock, setDraftStock] = useState<
     Record<string, { quantity: string; lowThreshold: string }>
   >({});
@@ -473,6 +476,16 @@ export function WarehouseStockLogsPanel({
 
       {tab === "stock" && canManageStock && (
         <div className="space-y-4">
+          {stockStorageMode === "local" && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              <p className="font-semibold">Stock guardado localmente neste dispositivo</p>
+              <p className="mt-0.5 text-amber-800/90 dark:text-amber-200/80">
+                A tabela partilhada de stock ainda não está activa na base de dados. As alterações
+                ficam guardadas neste navegador e sincronizam automaticamente assim que a migração
+                da base de dados for aplicada.
+              </p>
+            </div>
+          )}
           <div className="app-card p-4">
             <div className="relative max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-app-muted" />
@@ -565,17 +578,28 @@ export function WarehouseStockLogsPanel({
                         <td className="px-5 py-3 text-right">
                           <button
                             type="button"
-                            onClick={() => {
+                            disabled={savingProductId === product.id}
+                            onClick={async () => {
                               const qty = Math.max(0, Math.floor(Number(draft.quantity) || 0));
                               const threshold = Math.max(
                                 1,
                                 Math.floor(Number(draft.lowThreshold) || 10),
                               );
-                              onSaveStock(product.id, qty, threshold);
+                              setSavingProductId(product.id);
+                              try {
+                                await onSaveStock(product.id, qty, threshold);
+                                setDraftStock((cur) => {
+                                  const next = { ...cur };
+                                  delete next[product.id];
+                                  return next;
+                                });
+                              } finally {
+                                setSavingProductId((cur) => (cur === product.id ? null : cur));
+                              }
                             }}
-                            className="app-secondary-button min-h-8 px-3 text-xs"
+                            className="app-secondary-button min-h-8 px-3 text-xs disabled:opacity-50"
                           >
-                            Guardar
+                            {savingProductId === product.id ? "A guardar…" : "Guardar"}
                           </button>
                         </td>
                       </tr>

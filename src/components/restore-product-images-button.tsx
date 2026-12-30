@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { imageOptimizationAction } from "@/lib/image-optimization.functions";
@@ -12,6 +22,7 @@ export function RestoreProductImagesButton() {
   const [job, setJob] = useState<RestoreJob>(null);
   const [loading, setLoading] = useState(true);
   const [restoring, setRestoring] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -39,9 +50,7 @@ export function RestoreProductImagesButton() {
   if (loading || !job || job.status === "running") return null;
 
   const restore = async () => {
-    if (!window.confirm(
-      "Restaurar as fotografias originais de todos os produtos processados? As imagens alteradas manualmente depois da otimização serão preservadas."
-    )) return;
+    setConfirmOpen(false);
     setRestoring(true);
     try {
       await rpc({ data: { action: "restore", job: job.id } });
@@ -54,8 +63,33 @@ export function RestoreProductImagesButton() {
   };
 
   return (
-    <Button type="button" variant="outline" size="sm" disabled={restoring} onClick={() => void restore()}>
-      {restoring ? "A restaurar fotografias…" : "Restaurar qualidade original"}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={restoring}
+        onClick={() => setConfirmOpen(true)}
+      >
+        {restoring ? "A restaurar fotografias…" : "Restaurar qualidade original"}
+      </Button>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restaurar fotografias originais</AlertDialogTitle>
+            <AlertDialogDescription>
+              Restaurar as fotografias originais de todos os produtos processados? As imagens
+              alteradas manualmente depois da otimização serão preservadas.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void restore()}>
+              Restaurar fotografias
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

@@ -265,6 +265,7 @@ function Workspace() {
   const [reportPage, setReportPage] = useState(1);
   const [roleMap, setRoleMap] = useState<Record<string, OperationalRole>>({});
   const [stockMap, setStockMap] = useState<Record<string, StockRecord>>({});
+  const [stockStorageMode, setStockStorageMode] = useState<"database" | "local">("database");
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [historyCompany, setHistoryCompany] = useState<Company | null>(null);
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
@@ -563,9 +564,22 @@ function Workspace() {
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
   const [showUserForm, setShowUserForm] = useState(false);
   const [confirmation, setConfirmation] = useState<{
+    title?: string;
     message: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    tone?: "destructive" | "warning" | "primary";
     action: () => Promise<void> | void;
   } | null>(null);
+
+  useEffect(() => {
+    if (!confirmation) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setConfirmation(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmation]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -732,25 +746,33 @@ function Workspace() {
       requestedQuantity: existingQty + 1,
       canViewExactQuantity: canViewExactStock,
     });
-    if ((!stockRecord || stockRecord.quantity <= 0) && existingQty === 0) {
-      const confirmed = window.confirm(
-        `ATENÇÃO: ${product.name} ${stockRecord ? "está sem stock (0 unidades)" : "não tem stock registado"}.\n\nPode continuar com a encomenda se o cliente aceitar aguardar pela reposição. Confirme a previsão de chegada antes de avançar.\n\nPretende incluir este produto na encomenda?`,
-      );
-      if (!confirmed) return;
-    }
     if (!stockCheck.allowed) {
       toast.error(stockCheck.reason ?? "Quantidade indisponível em stock.");
       return;
     }
-    setCart((current) => {
-      const existing = current.find((item) => item.product.id === product.id);
-      return existing
-        ? current.map((item) =>
-            item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item,
-          )
-        : [...current, { product, quantity: 1 }];
-    });
-    toast.success(t("Produto adicionado ao carrinho."));
+    const appendProductToCart = () => {
+      setCart((current) => {
+        const existing = current.find((item) => item.product.id === product.id);
+        return existing
+          ? current.map((item) =>
+              item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item,
+            )
+          : [...current, { product, quantity: 1 }];
+      });
+      toast.success(t("Produto adicionado ao carrinho."));
+    };
+    if ((!stockRecord || stockRecord.quantity <= 0) && existingQty === 0) {
+      setConfirmation({
+        title: "Produto sem stock disponível",
+        message: `${product.name} ${stockRecord ? "está sem stock (0 unidades)" : "não tem stock registado"}. Pode continuar com a encomenda se o cliente aceitar aguardar pela reposição. Confirme a previsão de chegada antes de avançar. Pretende incluir este produto na encomenda?`,
+        confirmLabel: "Incluir na encomenda",
+        cancelLabel: "Cancelar",
+        tone: "warning",
+        action: appendProductToCart,
+      });
+      return;
+    }
+    appendProductToCart();
   }
 
   function updateCartItemQuantity(product: Product, nextQuantity: number) {
@@ -2238,9 +2260,11 @@ function Workspace() {
         for (const row of result.stock) {
           next[row.product_id] = { quantity: row.quantity, lowThreshold: row.low_threshold, updatedAt: row.updated_at };
         }
+        setStockStorageMode("database");
         setStockMap(next);
         return;
       }
+      setStockStorageMode("local");
       setStockMap(loadStockMap());
     } catch {
       // Keep the last known stock when the server is temporarily unavailable.
@@ -2583,12 +2607,29 @@ function Workspace() {
         if (itemsForOrder.length > 0) {
           const deduction = deductOrderItemsFromStock(stockMap, itemsForOrder, nowIso);
           if (deduction.changedCount > 0) {
-            const stockRecords = Object.entries(deduction.nextStockMap).map(([productId, record]) => ({
-              productId, quantity: record.quantity, lowThreshold: record.lowThreshold,
-            }));
-            const savedStock = await saveProductStockServer({ data: { records: stockRecords } });
-            if (savedStock.mode === "server") await refreshStock();
-            else { saveStockMap(deduction.nextStockMap); setStockMap(deduction.nextStockMap); }
+            const changedIds = new Set(
+              itemsForOrder
+                .map((item) => item.product_id)
+                .filter((id): id is string => Boolean(id)),
+            );
+            const stockRecords = Object.entries(deduction.nextStockMap)
+              .filter(([productId]) => changedIds.has(productId))
+              .map(([productId, record]) => ({
+                productId,
+                quantity: record.quantity,
+                lowThreshold: record.lowThreshold,
+              }));
+            if (stockRecords.length > 0) {
+              const savedStock = await saveProductStockServer({ data: { records: stockRecords } });
+              if (savedStock.mode === "server") {
+                setStockStorageMode("database");
+                await refreshStock();
+              } else {
+                setStockStorageMode("local");
+                saveStockMap(deduction.nextStockMap);
+                setStockMap(deduction.nextStockMap);
+              }
+            }
             appendLog(
               "stock",
               "Stock deduzido por faturação",
@@ -3034,12 +3075,15 @@ function Workspace() {
 
   async function handleSaveStock(productId: string, quantity: number, lowThreshold: number) {
     const product = products.find((p) => p.id === productId);
+    const updatedAt = new Date().toISOString();
     try {
       const result = await saveProductStockServer({ data: { records: [{ productId, quantity, lowThreshold }] } });
       if (result.mode === "server") {
+        setStockStorageMode("database");
         await refreshStock();
       } else {
-        const next = { ...stockMap, [productId]: { quantity, lowThreshold, updatedAt: new Date().toISOString() } };
+        const next = { ...stockMap, [productId]: { quantity, lowThreshold, updatedAt } };
+        setStockStorageMode("local");
         saveStockMap(next);
         setStockMap(next);
       }
@@ -8784,6 +8828,7 @@ function Workspace() {
                     companies={companies}
                     products={products}
                     stockMap={stockMap}
+                    stockStorageMode={stockStorageMode}
                     auditLogs={auditLogs}
                     busy={busy}
                     getOrderDisplayId={getGlobalOrderDisplayId}
@@ -8809,28 +8854,31 @@ function Workspace() {
       </div>
       {confirmation && (
         <div
-          className="fixed inset-0 z-[100] grid place-items-center bg-foreground/50 px-4 py-6"
+          className="fixed inset-0 z-[120] grid place-items-center overflow-y-auto bg-foreground/50 px-4 py-6 backdrop-blur-[1px]"
           role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setConfirmation(null);
+          }}
         >
           <section
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="confirmation-title"
-            className="w-full max-w-md rounded-2xl bg-card p-6 shadow-2xl"
+            className="w-full max-w-md max-h-[calc(100dvh-3rem)] overflow-y-auto rounded-2xl border border-app-border bg-card p-6 shadow-2xl"
           >
             <h2 id="confirmation-title" className="text-center text-lg font-bold text-app-text">
-              {t("Confirmar acção")}
+              {confirmation.title ?? t("Confirmar acção")}
             </h2>
             <p className="mt-3 text-center text-sm leading-6 text-app-muted">
               {confirmation.message}
             </p>
-            <div className="mt-6 flex justify-center gap-3">
+            <div className="mt-6 flex flex-col-reverse justify-center gap-2 sm:flex-row sm:gap-3">
               <button
                 type="button"
                 onClick={() => setConfirmation(null)}
-                className="rounded-xl border border-app-border px-5 py-2.5 text-sm font-semibold text-app-text"
+                className="rounded-xl border border-app-border bg-card px-5 py-2.5 text-sm font-semibold text-app-text transition hover:bg-muted/40"
               >
-                {t("Cancelar")}
+                {confirmation.cancelLabel ?? t("Cancelar")}
               </button>
               <button
                 type="button"
@@ -8839,9 +8887,15 @@ function Workspace() {
                   setConfirmation(null);
                   void action();
                 }}
-                className="rounded-xl bg-destructive px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+                className={
+                  confirmation.tone === "warning"
+                    ? "rounded-xl bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700"
+                    : confirmation.tone === "primary"
+                      ? "rounded-xl bg-app-accent px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+                      : "rounded-xl bg-destructive px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-destructive/90"
+                }
               >
-                {t("Confirmar")}
+                {confirmation.confirmLabel ?? t("Confirmar")}
               </button>
             </div>
           </section>

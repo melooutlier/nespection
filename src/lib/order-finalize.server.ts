@@ -2,7 +2,10 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Tables } from "@/integrations/supabase/types";
 import { encodeVisitNoteWithOutcome } from "./domain-architecture";
 import { hasPermission, resolveOrderStage } from "./operations-platform";
-import { resolveUserOperationalRoleOnServer } from "./rbac.server";
+import {
+  isMissingProductStockTableError,
+  resolveUserOperationalRoleOnServer,
+} from "./rbac.server";
 
 export interface SubmitOrderItemInput {
   productId: string;
@@ -163,6 +166,10 @@ export async function submitOrderOnServer(
         .from("product_stock")
         .select("product_id, quantity")
         .in("product_id", productIds);
+
+      if (stockErr && !isMissingProductStockTableError(stockErr)) {
+        throw new Error(stockErr.message || "Não foi possível validar o stock dos produtos.");
+      }
 
       if (!stockErr && stockRows && stockRows.length > 0) {
         const stockByProduct = new Map(stockRows.map((row) => [row.product_id, row.quantity]));
